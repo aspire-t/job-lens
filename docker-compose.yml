@@ -1,0 +1,22 @@
+services:
+  web:
+    build: .
+    ports:
+      - "3000:3000"
+    environment:
+      DATABASE_URL: file:/app/data/joblens.db
+      SESSION_SECRET: ${SESSION_SECRET:-joblens-local-session}
+      INVITE_CODE: ${INVITE_CODE:-JOBLENS-INVITE-2026}
+      CRON_SECRET: ${CRON_SECRET:-joblens-local-cron}
+      JOB_RETENTION_DAYS: ${JOB_RETENTION_DAYS:-30}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_BASE_URL: ${LLM_BASE_URL:-}
+      NOTIFY_WEBHOOK: ${NOTIFY_WEBHOOK:-}
+    volumes:
+      - ./data:/app/data
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    restart: unless-stopped

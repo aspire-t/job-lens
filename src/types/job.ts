@@ -1,0 +1,37 @@
+export type SourceType = 'manual' | 'browser-assisted' | 'public-api' | 'commercial-scraper'
+
+export type JobView = {
+  id: string
+  title: string
+  company: string
+  city: string
+  salaryMin: number | null
+  salaryMax: number | null
+  experience: string | null
+  degree: string | null
+  description: string
+  sourceUrl: string | null
+  source: SourceType
+  rawHash: string
+  createdAt: string
+  updatedAt: string
+  expiresAt: string
+  score: number | null
+  reasons: string[]
+  watched: boolean
+}
+
+export type PreferenceView = {
+  keywords: string[]
+  cities: string[]
+  salaryMin: number | null
+  experience: string
+  degree: string
+  skills: string[]
+  weights: {
+    keyword: number
+    city: number
+    salary: number
+    skill: number
+  }
+}

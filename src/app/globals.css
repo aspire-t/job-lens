@@ -1,0 +1,69 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: dark;
+}
+
+html,
+body {
+  min-height: 100%;
+  background: #0b1220;
+  color: #e6edf7;
+}
+
+body {
+  font-family: 'PingFang SC', 'Inter', system-ui, sans-serif;
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+button,
+input,
+textarea,
+select {
+  font: inherit;
+}
+
+::selection {
+  background: rgba(6, 182, 212, 0.25);
+}
+
+.grid-bg {
+  background-image:
+    linear-gradient(rgba(148, 163, 184, 0.05) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(148, 163, 184, 0.05) 1px, transparent 1px);
+  background-size: 32px 32px;
+}
+
+.panel {
+  @apply rounded-2xl border border-white/10 bg-surface/70 shadow-panel backdrop-blur-xl;
+}
+
+.panel-hover {
+  @apply transition duration-200 hover:-translate-y-0.5 hover:border-brand-cyan/40 hover:shadow-glow;
+}
+
+.field {
+  @apply w-full rounded-xl border border-white/10 bg-raised/80 px-3 py-2 text-ink outline-none transition placeholder:text-muted focus:border-brand-cyan/60 focus:ring-2 focus:ring-brand-cyan/20;
+}
+
+.label {
+  @apply mb-1.5 block text-xs font-medium text-slate-300;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

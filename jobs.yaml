@@ -1,0 +1,132 @@
+- generic [active] [ref=e1]:
+  - generic [ref=e27]:
+    - banner [ref=e28]:
+      - generic [ref=e29]:
+        - generic [ref=e30]:
+          - link "职览首页" [ref=e31] [cursor=pointer]:
+            - /url: ""
+            - generic [ref=e40]: 职览 JobLens
+          - navigation "主导航" [ref=e41]:
+            - link "岗位看板" [ref=e42] [cursor=pointer]:
+              - /url: ""
+            - link "偏好匹配" [ref=e43] [cursor=pointer]:
+              - /url: /preferences
+            - link "监控中心" [ref=e44] [cursor=pointer]:
+              - /url: /watchlist
+        - generic [ref=e45]:
+          - generic [ref=e46]: demo@joblens.local
+          - link "退出登录" [ref=e47] [cursor=pointer]:
+            - /url: /api/auth/logout
+    - main [ref=e51]:
+      - generic [ref=e52]:
+        - generic [ref=e53]:
+          - generic [ref=e54]:
+            - heading "岗位看板" [level=1] [ref=e55]
+            - paragraph [ref=e56]: 共 4 个岗位，3 个高匹配，0 个已收藏。
+          - generic [ref=e57]:
+            - button "本机辅助导入" [ref=e58] [cursor=pointer]
+            - button "导入 JD" [ref=e65] [cursor=pointer]
+            - button "刷新岗位" [ref=e66] [cursor=pointer]
+            - generic [ref=e72]:
+              - button "卡片视图" [ref=e73] [cursor=pointer]
+              - button "表格视图" [ref=e79] [cursor=pointer]
+        - generic [ref=e81]:
+          - generic [ref=e82]:
+            - generic [ref=e83]: 关键词
+            - textbox "关键词" [ref=e84]:
+              - /placeholder: 搜索职位、公司或 JD
+          - generic [ref=e85]:
+            - generic [ref=e86]: 城市
+            - textbox "城市" [ref=e87]:
+              - /placeholder: 如 上海
+          - generic [ref=e88]:
+            - generic [ref=e89]: 来源
+            - combobox "来源" [ref=e90]:
+              - option "全部来源" [selected]
+              - option "手动导入"
+              - option "本机辅助导入"
+              - option "公开数据源"
+          - generic [ref=e91]:
+            - generic [ref=e92]: 最低薪资
+            - spinbutton "最低薪资" [ref=e93]
+          - button "全部岗位" [ref=e94] [cursor=pointer]
+          - button "重置" [ref=e95] [cursor=pointer]
+        - generic [ref=e96]:
+          - article [ref=e97]:
+            - generic [ref=e98]:
+              - generic [ref=e99]:
+                - generic [ref=e100]:
+                  - link "数据分析师" [ref=e101] [cursor=pointer]:
+                    - /url: /jobs/cmxwzyz2j000gzubuvvpgjcag
+                  - generic "新增岗位" [ref=e102]
+                - generic [ref=e103]:
+                  - generic [ref=e104]: 青屿咨询
+                  - generic [ref=e109]: 杭州
+                  - generic [ref=e113]: 15K-25K
+              - button "收藏岗位" [ref=e117] [cursor=pointer]
+            - generic [ref=e120]:
+              - generic [ref=e121]: 手动导入
+              - generic [ref=e122]:
+                - generic [ref=e123]: 匹配 75
+                - generic [ref=e124]: 薪资达到预期
+          - article [ref=e125]:
+            - generic [ref=e126]:
+              - generic [ref=e127]:
+                - generic [ref=e128]:
+                  - link "Go 后端工程师" [ref=e129] [cursor=pointer]:
+                    - /url: /jobs/cmxwzyz20000czubu02x7d3ph
+                  - generic "新增岗位" [ref=e130]
+                - generic [ref=e131]:
+                  - generic [ref=e132]: 流云网络
+                  - generic [ref=e137]: 深圳
+                  - generic [ref=e141]: 22K-35K
+              - button "收藏岗位" [ref=e145] [cursor=pointer]
+            - generic [ref=e148]:
+              - generic [ref=e149]: 手动导入
+              - generic [ref=e150]:
+                - generic [ref=e151]: 匹配 82
+                - generic [ref=e152]: 薪资达到预期
+          - article [ref=e153]:
+            - generic [ref=e154]:
+              - generic [ref=e155]:
+                - generic [ref=e156]:
+                  - link "AI 应用工程师" [ref=e157] [cursor=pointer]:
+                    - /url: /jobs/cmxwzyz1k0008zubuw8rs9dmi
+                  - generic "新增岗位" [ref=e158]
+                - generic [ref=e159]:
+                  - generic [ref=e160]: 云澜智能
+                  - generic [ref=e165]: 北京
+                  - generic [ref=e169]: 30K-50K
+              - button "收藏岗位" [ref=e173] [cursor=pointer]
+            - generic [ref=e176]:
+              - generic [ref=e177]: 手动导入
+              - generic [ref=e178]:
+                - generic [ref=e179]: 匹配 90
+                - generic [ref=e180]: 薪资达到预期
+          - article [ref=e181]:
+            - generic [ref=e182]:
+              - generic [ref=e183]:
+                - generic [ref=e184]:
+                  - link "高级前端工程师" [ref=e185] [cursor=pointer]:
+                    - /url: /jobs/cmxwzyz130004zubub3ietang
+                  - generic "新增岗位" [ref=e186]
+                - generic [ref=e187]:
+                  - generic [ref=e188]: 星环科技
+                  - generic [ref=e193]: 上海
+                  - generic [ref=e197]: 25K-40K
+              - button "收藏岗位" [ref=e201] [cursor=pointer]
+            - generic [ref=e204]:
+              - generic [ref=e205]: 手动导入
+              - generic [ref=e206]:
+                - generic [ref=e207]: 匹配 85
+                - generic [ref=e208]: 薪资达到预期
+        - paragraph [ref=e209]:
+          - text: 需要查看完整 JD 与匹配理由？
+          - link "先完善偏好" [ref=e210] [cursor=pointer]:
+            - /url: /preferences
+          - text: 。
+    - contentinfo [ref=e211]:
+      - generic [ref=e212]:
+        - generic [ref=e213]: 数据源：手动导入 / 本机辅助导入（需用户主动触发）
+        - generic [ref=e214]: 默认缓存 30 天 · 服务端不抓取 BOSS 直聘
+  - alert [ref=e26]

@@ -1,0 +1,15 @@
+node_modules/
+.next/
+out/
+dist/
+.env
+.env.local
+*.log
+data/
+coverage/
+playwright-report/
+test-results/
+.playwright-cli/
+.DS_Store
+prisma/*.db
+prisma/*.db-journal
