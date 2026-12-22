@@ -1,4 +1,4 @@
-export type ConnectorMode = 'manual' | 'browser-assisted' | 'public-api' | 'commercial-scraper'
+export type ConnectorMode = 'manual' | 'browser-assisted' | 'boss-zhipin' | 'public-api' | 'commercial-scraper'
 
 export type RawJob = {
   sourceKey: string
@@ -16,6 +16,7 @@ export type CollectContext = {
   userId: string
   enabled: boolean
   browserConsent?: boolean
+  bossConsent?: boolean
   allowCommercial?: boolean
 }
 

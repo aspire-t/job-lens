@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import { connectors, getConnector } from '@/lib/connectors/registry'
 import { manualConnector } from '@/lib/connectors/manual'
+import { bossConnector } from '@/lib/connectors/boss'
 
 describe('connectors', () => {
   it('registers all connectors', () => {
     expect(connectors.map((connector) => connector.id)).toEqual([
-      'manual', 'browser-assisted', 'public-api', 'commercial-scraper'
+      'manual', 'browser-assisted', 'boss-zhipin', 'public-api', 'commercial-scraper'
     ])
   })
 
@@ -23,5 +24,22 @@ describe('connectors', () => {
     const result = await manualConnector.collect({ text }, { userId: 'test', enabled: true })
     expect(result.jobs[0].title).toBe('高级前端工程师')
     expect(result.jobs[0].company).toBe('星环科技')
+  })
+
+  it('requires explicit consent for BOSS import', async () => {
+    const input = {
+      sourceUrl: 'https://www.zhipin.com/job_detail/test.html',
+      title: '前端工程师',
+      company: '星环科技',
+      city: '上海',
+      salary: '25-40K',
+      description: '负责前端架构与组件建设，熟悉 React 与 TypeScript。'
+    }
+    const denied = await bossConnector.collect(input, { userId: 'test', enabled: true })
+    expect(denied.jobs).toHaveLength(0)
+
+    const allowed = await bossConnector.collect(input, { userId: 'test', enabled: true, bossConsent: true })
+    expect(allowed.jobs[0].sourceKey).toContain('boss-')
+    expect(allowed.jobs[0].title).toBe('前端工程师')
   })
 })

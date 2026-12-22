@@ -4,6 +4,7 @@ export const sourceLabels: Record<string, string> = {
   demo: '演示岗位',
   manual: '手动导入',
   'browser-assisted': '本机辅助导入',
+  'boss-zhipin': 'BOSS 直聘本机导入',
   'public-api': '公开数据源',
   'commercial-scraper': '商业数据源'
 }

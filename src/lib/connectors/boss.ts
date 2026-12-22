@@ -1,0 +1,37 @@
+import type { CollectResult, SourceConnector } from './types'
+
+export const bossConnector: SourceConnector = {
+  id: 'boss-zhipin',
+  label: 'BOSS 直聘本机导入',
+  isEnabled: (ctx) => ctx.enabled && Boolean(ctx.bossConsent),
+  async collect(input: unknown, ctx: Parameters<SourceConnector['collect']>[1]): Promise<CollectResult> {
+    if (!this.isEnabled(ctx)) {
+      return { jobs: [], warnings: ['未获得用户确认，BOSS 直聘导入未执行'] }
+    }
+    const job = input as {
+      sourceUrl: string
+      title: string
+      company: string
+      city: string
+      salary: string
+      experience?: string
+      degree?: string
+      description: string
+    }
+    const keySource = job.sourceUrl || `${job.title}|${job.company}`
+    return {
+      jobs: [{
+        sourceKey: `boss-${Buffer.from(keySource).toString('base64url').slice(0, 32)}`,
+        title: job.title,
+        company: job.company,
+        city: job.city,
+        salary: job.salary,
+        experience: job.experience,
+        degree: job.degree,
+        description: job.description,
+        sourceUrl: job.sourceUrl
+      }],
+      warnings: ['仅处理用户本机主动打开的 BOSS 直聘职位页面，服务端未抓取招聘平台']
+    }
+  }
+}

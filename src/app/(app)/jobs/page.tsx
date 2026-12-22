@@ -8,6 +8,7 @@ import { JobFiltersBar } from '@/components/jobs/job-filters'
 import { JobTable } from '@/components/jobs/job-table'
 import { ManualImportPanel } from '@/components/import/manual-import-panel'
 import { BrowserImportButton } from '@/components/import/browser-import-button'
+import { BossImportButton } from '@/components/import/boss-import-panel'
 import { Button } from '@/components/ui/button'
 import { Dialog } from '@/components/ui/dialog'
 import { useToast } from '@/components/ui/toast'
@@ -54,6 +55,7 @@ export default function JobsPage() {
             <p className="muted-copy mt-2">把主动收集的岗位整理成可判断的机会清单。</p>
           </div>
           <div className="flex flex-wrap items-center gap-3">
+            <BossImportButton />
             <BrowserImportButton />
             <Button onClick={() => setImportOpen(true)}>导入 JD</Button>
             <Button variant="secondary" onClick={reload} aria-label="刷新岗位"><RefreshCw className="h-4 w-4" aria-hidden /></Button>

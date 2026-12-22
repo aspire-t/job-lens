@@ -97,7 +97,7 @@ export function buildOptions(jobs: OptionJob[], extra: { keywords?: string[]; ci
     skills: uniq([...sortByCount(Array.from(skillSet), counts), ...presetSkills]),
     experience: uniq([...experiences, ...presetExperience]),
     degree: uniq([...degrees, ...presetDegree]),
-    sources: uniq([...sources, 'manual', 'browser-assisted', 'demo', 'public-api', 'commercial-scraper']),
+    sources: uniq([...sources, 'manual', 'browser-assisted', 'boss-zhipin', 'demo', 'public-api', 'commercial-scraper']),
     salaryRange: {
       min: salaryValues.length ? Math.min(...salaryValues) : 0,
       max: salaryValues.length ? Math.max(...salaryValues) : 100

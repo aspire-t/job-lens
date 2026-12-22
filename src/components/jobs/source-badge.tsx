@@ -5,6 +5,7 @@ const tones = {
   demo: 'muted',
   manual: 'blue',
   'browser-assisted': 'cyan',
+  'boss-zhipin': 'cyan',
   'public-api': 'green',
   'commercial-scraper': 'violet'
 } as const

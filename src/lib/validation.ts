@@ -38,3 +38,10 @@ export const browserImportSchema = z.object({
   description: z.string().min(20),
   sourceUrl: z.string().url().optional().or(z.literal(''))
 })
+
+export const bossImportSchema = browserImportSchema.extend({
+  sourceUrl: z.string().url('请输入有效的 BOSS 直聘职位链接'),
+  experience: z.string().max(50).optional(),
+  degree: z.string().max(50).optional(),
+  confirmed: z.literal(true, { errorMap: () => ({ message: '请确认你主动触发了本次导入' }) })
+})
