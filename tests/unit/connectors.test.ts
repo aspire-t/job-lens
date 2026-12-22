@@ -42,4 +42,29 @@ describe('connectors', () => {
     expect(allowed.jobs[0].sourceKey).toContain('boss-')
     expect(allowed.jobs[0].title).toBe('前端工程师')
   })
+
+  it('collects a batch of BOSS jobs with stable source keys', async () => {
+    const items = [
+      {
+        sourceUrl: 'https://www.zhipin.com/job_detail/a.html',
+        title: '前端工程师',
+        company: '星环科技',
+        city: '上海',
+        salary: '25-40K',
+        description: '负责前端架构与组件建设，熟悉 React 与 TypeScript。'
+      },
+      {
+        sourceUrl: 'https://www.zhipin.com/job_detail/b.html',
+        title: '后端工程师',
+        company: '星环科技',
+        city: '上海',
+        salary: '30-50K',
+        description: '负责服务端架构与组件建设，熟悉 Node.js 与 PostgreSQL。'
+      }
+    ]
+    const result = await bossConnector.collect(items, { userId: 'test', enabled: true, bossConsent: true })
+    expect(result.jobs).toHaveLength(2)
+    expect(result.jobs[0].sourceKey).not.toBe(result.jobs[1].sourceKey)
+    expect(result.jobs[1].title).toBe('后端工程师')
+  })
 })

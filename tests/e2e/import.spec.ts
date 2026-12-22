@@ -41,3 +41,28 @@ test('manual import creates a job and cleans it up', async ({ page }) => {
   await expect(page.getByText(testTitle).first()).toBeVisible()
   await expect.poll(async () => (await countTestJobs(page)).length).toBe(1)
 })
+
+test('BOSS batch import writes a job and reports duplicates', async ({ page }) => {
+  const item = {
+    sourceUrl: 'https://www.zhipin.com/job_detail/e2e-batch.html',
+    title: testTitle,
+    company: '质量科技',
+    city: '上海',
+    salary: '18-28K',
+    description: '负责自动化测试与质量工程建设，熟悉 TypeScript 与 Playwright。',
+    confirmed: true
+  }
+  const body = { items: [item], confirmed: true }
+
+  const first = await page.request.post('/api/imports/boss/batch', { data: body })
+  expect(first.ok()).toBeTruthy()
+  const firstData = await first.json() as { counts: { imported: number; duplicate: number; failed: number } }
+  expect(firstData.counts.imported).toBe(1)
+  await expect.poll(async () => (await countTestJobs(page)).length).toBe(1)
+
+  const repeat = await page.request.post('/api/imports/boss/batch', { data: body })
+  expect(repeat.ok()).toBeTruthy()
+  const repeatData = await repeat.json() as { counts: { imported: number; duplicate: number; failed: number } }
+  expect(repeatData.counts.duplicate).toBe(1)
+  await expect.poll(async () => (await countTestJobs(page)).length).toBe(1)
+})

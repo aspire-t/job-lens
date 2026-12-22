@@ -45,3 +45,8 @@ export const bossImportSchema = browserImportSchema.extend({
   degree: z.string().max(50).optional(),
   confirmed: z.literal(true, { errorMap: () => ({ message: '请确认你主动触发了本次导入' }) })
 })
+
+export const bossBatchImportSchema = z.object({
+  items: z.array(bossImportSchema).min(1, '请至少提供一条岗位').max(30, '单批次最多导入 30 条岗位'),
+  confirmed: z.literal(true, { errorMap: () => ({ message: '请确认你主动触发了本次批量导入' }) })
+})

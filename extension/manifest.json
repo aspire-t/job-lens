@@ -1,0 +1,28 @@
+{
+  "manifest_version": 3,
+  "name": "职览 · BOSS 本机采集",
+  "version": "0.1.0",
+  "description": "在你主动点击时读取当前 BOSS 页面可见岗位，提交到本机职览。服务端不访问招聘平台。",
+  "action": {
+    "default_title": "职览 · BOSS 本机采集",
+    "default_popup": "popup.html",
+    "default_icon": "icon.svg"
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://www.zhipin.com/*", "https://m.zhipin.com/*"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "permissions": ["activeTab", "tabs"],
+  "host_permissions": [
+    "https://www.zhipin.com/*",
+    "https://m.zhipin.com/*",
+    "http://127.0.0.1:3000/*",
+    "http://localhost:3000/*"
+  ]
+}

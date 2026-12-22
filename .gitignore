@@ -7,6 +7,9 @@ dist/
 *.log
 *.tsbuildinfo
 .boss-profile/
+.boss-crawl-profile/
+.boss-crawl/
+extension/dist/
 data/
 coverage/
 playwright-report/

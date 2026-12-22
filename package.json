@@ -10,6 +10,9 @@
     "db:push": "prisma db push",
     "db:seed": "tsx prisma/seed.ts",
     "import:boss": "tsx scripts/boss-import.ts",
+    "crawl:boss": "tsx scripts/boss-crawl.ts",
+    "ext:build": "vite build --config extension/vite.config.ts",
+    "ext:dev": "vite build --config extension/vite.config.ts --watch",
     "test": "vitest run",
     "test:e2e": "playwright test"
   },

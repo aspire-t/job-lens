@@ -8,19 +8,20 @@ export const bossConnector: SourceConnector = {
     if (!this.isEnabled(ctx)) {
       return { jobs: [], warnings: ['未获得用户确认，BOSS 直聘导入未执行'] }
     }
-    const job = input as {
-      sourceUrl: string
-      title: string
-      company: string
-      city: string
-      salary: string
-      experience?: string
-      degree?: string
-      description: string
-    }
-    const keySource = job.sourceUrl || `${job.title}|${job.company}`
-    return {
-      jobs: [{
+    const items = Array.isArray(input) ? input : [input]
+    const jobs = items.map((value) => {
+      const job = value as {
+        sourceUrl: string
+        title: string
+        company: string
+        city: string
+        salary: string
+        experience?: string
+        degree?: string
+        description: string
+      }
+      const keySource = job.sourceUrl || `${job.title}|${job.company}`
+      return {
         sourceKey: `boss-${Buffer.from(keySource).toString('base64url').slice(0, 32)}`,
         title: job.title,
         company: job.company,
@@ -30,7 +31,10 @@ export const bossConnector: SourceConnector = {
         degree: job.degree,
         description: job.description,
         sourceUrl: job.sourceUrl
-      }],
+      }
+    })
+    return {
+      jobs,
       warnings: ['仅处理用户本机主动打开的 BOSS 直聘职位页面，服务端未抓取招聘平台']
     }
   }
