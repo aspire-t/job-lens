@@ -5,20 +5,21 @@ const config: Config = {
   theme: {
     extend: {
       colors: {
-        base: '#0B1220',
-        surface: '#111C2E',
+        base: '#07101D',
+        surface: '#101B2C',
         raised: '#16243A',
-        ink: '#E6EDF7',
-        muted: '#64748B',
+        ink: '#F3F7FF',
+        muted: '#93A5BE',
+        subtle: '#B8C7DC',
         brand: {
-          blue: '#2563EB',
-          cyan: '#06B6D4',
-          violet: '#7C3AED'
+          blue: '#3B82F6',
+          cyan: '#22D3EE',
+          violet: '#A78BFA'
         },
         signal: {
-          green: '#22C55E',
-          amber: '#F59E0B',
-          red: '#EF4444'
+          green: '#34D399',
+          amber: '#FBBF24',
+          red: '#F87171'
         }
       },
       fontFamily: {

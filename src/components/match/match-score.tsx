@@ -10,10 +10,10 @@ export function scoreTone(score: number) {
 export function MatchScore({ score, reasons }: { score: number | null; reasons: string[] }) {
   if (score === null) return <Badge tone="muted">待匹配</Badge>
   return (
-    <div className="flex flex-wrap items-center gap-1.5">
-      <Badge tone={scoreTone(score)}>匹配 {score}</Badge>
+    <div className="flex flex-wrap items-center gap-2">
+      <Badge tone={scoreTone(score)} className="px-3 py-1 text-sm font-semibold">匹配 {score}</Badge>
       {reasons.slice(0, 1).map((reason) => (
-        <span key={reason} className="text-[11px] text-muted">{reason}</span>
+        <span key={reason} className="text-xs text-subtle">{reason}</span>
       ))}
     </div>
   )

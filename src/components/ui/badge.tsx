@@ -5,18 +5,18 @@ type BadgeProps = React.HTMLAttributes<HTMLSpanElement> & {
 }
 
 const tones = {
-  blue: 'border-brand-blue/30 bg-brand-blue/10 text-blue-300',
-  cyan: 'border-brand-cyan/30 bg-brand-cyan/10 text-cyan-300',
-  green: 'border-signal-green/30 bg-signal-green/10 text-green-300',
-  amber: 'border-signal-amber/30 bg-signal-amber/10 text-amber-300',
-  red: 'border-signal-red/30 bg-signal-red/10 text-red-300',
-  violet: 'border-brand-violet/30 bg-brand-violet/10 text-violet-300',
-  muted: 'border-white/10 bg-white/5 text-slate-400'
+  blue: 'border-blue-400/30 bg-blue-500/12 text-blue-200',
+  cyan: 'border-cyan-300/30 bg-cyan-400/12 text-cyan-200',
+  green: 'border-emerald-300/30 bg-emerald-400/12 text-emerald-200',
+  amber: 'border-amber-300/30 bg-amber-400/12 text-amber-200',
+  red: 'border-red-300/30 bg-red-400/12 text-red-200',
+  violet: 'border-violet-300/30 bg-violet-400/12 text-violet-200',
+  muted: 'border-white/15 bg-white/5 text-subtle'
 }
 
 export function Badge({ tone = 'muted', className, children, ...props }: BadgeProps) {
   return (
-    <span className={twMerge('inline-flex items-center rounded-full border px-2 py-0.5 text-[11px]', tones[tone], className)} {...props}>
+    <span className={twMerge('inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium', tones[tone], className)} {...props}>
       {children}
     </span>
   )

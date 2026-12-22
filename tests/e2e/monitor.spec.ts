@@ -10,7 +10,7 @@ test('preferences and watchlist work together', async ({ page }) => {
   await expect(page).toHaveURL(/\/jobs/)
 
   await page.getByRole('link', { name: '偏好匹配' }).click()
-  await page.getByLabel('关键词（逗号分隔）').fill('React,TypeScript')
+  await page.getByLabel('关键词', { exact: true }).fill('React,TypeScript')
   await page.getByRole('button', { name: '保存并重新匹配' }).click()
   await expect(page.getByText('偏好已保存，已重新计算匹配分')).toBeVisible()
 

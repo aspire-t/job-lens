@@ -23,14 +23,14 @@ export function ResumeUpload() {
   }
 
   return (
-    <div className="panel p-6">
-      <h2 className="text-lg font-semibold">简历技能解析</h2>
-      <p className="mt-2 text-xs leading-5 text-muted">只在本机提取技能标签，不保存简历正文，只记录内容哈希用于判断是否需要重新解析。</p>
-      <label className="mt-5 inline-flex cursor-pointer items-center gap-2 rounded-xl border border-white/10 px-4 py-2 text-sm text-slate-300 transition hover:border-brand-cyan/40 hover:text-ink">
-        <Upload className="h-4 w-4" aria-hidden />
+    <section className="panel p-7">
+      <h2 className="section-title">简历技能解析</h2>
+      <p className="muted-copy mt-2">只在本机提取技能标签，不保存简历正文，只记录内容哈希。</p>
+      <label className="mt-6 inline-flex h-11 cursor-pointer items-center gap-2 rounded-xl border border-white/15 px-4 text-sm font-medium text-ink transition hover:border-brand-cyan/50 hover:bg-white/5">
+        <Upload className="h-4 w-4 text-brand-cyan" aria-hidden />
         {parsing ? '正在解析...' : '上传简历文本'}
         <input type="file" accept="text/plain,.md,.txt" className="hidden" onChange={(event) => parse(event.target.files?.[0])} />
       </label>
-    </div>
+    </section>
   )
 }

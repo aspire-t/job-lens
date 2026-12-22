@@ -45,21 +45,22 @@ export function ManualImportPanel() {
   }
 
   return (
-    <form onSubmit={submit} className="panel p-6">
-      <h2 className="text-lg font-semibold">粘贴 JD 导入</h2>
-      <p className="mt-2 text-xs leading-5 text-muted">{importHint()}</p>
-      <div className="mt-5">
+    <form onSubmit={submit} className="space-y-5">
+      <div className="rounded-xl border border-white/10 bg-raised p-4">
+        <p className="text-sm leading-6 text-subtle">{importHint()}</p>
+      </div>
+      <div>
         <label className="label" htmlFor="import-text">职位描述</label>
         <Textarea id="import-text" value={text} onChange={(event) => setText(event.target.value)} placeholder="示例：职位名称：高级前端工程师\n公司名称：星环科技\n工作地点：上海\n薪资：25-40K\n..." />
       </div>
-      <div className="mt-4">
+      <div>
         <label className="label" htmlFor="import-url">原始链接（可选）</label>
         <input id="import-url" className="field" value={sourceUrl} onChange={(event) => setSourceUrl(event.target.value)} placeholder="https://..." />
       </div>
-      <div className="mt-5 flex flex-wrap items-center gap-3">
+      <div className="flex flex-wrap items-center gap-3">
         <Button type="submit" loading={loading}>导入并匹配</Button>
-        <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-white/10 px-4 py-2 text-sm text-slate-300 transition hover:border-brand-cyan/40 hover:text-ink">
-          <Upload className="h-4 w-4" aria-hidden />
+        <label className="inline-flex h-11 cursor-pointer items-center gap-2 rounded-xl border border-white/15 px-4 text-sm font-medium text-ink transition hover:border-brand-cyan/50 hover:bg-white/5">
+          <Upload className="h-4 w-4 text-brand-cyan" aria-hidden />
           上传文本文件
           <input type="file" accept="text/plain,.md,.txt" className="hidden" onChange={(event) => readFile(event.target.files?.[0])} />
         </label>

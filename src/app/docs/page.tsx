@@ -10,19 +10,19 @@ const sections = [
 
 export default function DocsPage() {
   return (
-    <main className="grid-bg min-h-screen px-5 py-16">
+    <main className="grid-bg min-h-screen bg-base px-8 py-16">
       <div className="mx-auto max-w-3xl">
-        <Link href="/" className="text-sm text-brand-cyan hover:underline">返回首页</Link>
-        <h1 className="mt-6 flex items-center gap-3 text-3xl font-semibold"><ShieldCheck className="h-7 w-7 text-brand-cyan" aria-hidden />数据边界</h1>
-        <p className="mt-3 text-sm leading-7 text-slate-400">职览是个人岗位情报工作台，不是招聘平台的替代品。下面这些边界不会随功能迭代改变。</p>
-        <div className="mt-8 space-y-4">
+        <Link href="/" className="text-sm font-medium text-cyan-200 hover:underline">返回首页</Link>
+        <h1 className="mt-8 flex items-center gap-3 text-3xl font-bold text-ink"><ShieldCheck className="h-7 w-7 text-brand-cyan" aria-hidden />数据边界</h1>
+        <p className="muted-copy mt-4">职览是个人岗位情报工作台，不是招聘平台的替代品。下面这些边界不会随功能迭代改变。</p>
+        <div className="mt-9 space-y-4">
           {sections.map((section, index) => (
             <article key={section.title} className="panel p-6">
               <div className="flex items-center gap-3">
-                <span className="text-xs text-brand-cyan">0{index + 1}</span>
-                <h2 className="text-base font-semibold">{section.title}</h2>
+                <span className="text-sm font-semibold text-brand-cyan">0{index + 1}</span>
+                <h2 className="text-base font-semibold text-ink">{section.title}</h2>
               </div>
-              <p className="mt-3 text-sm leading-6 text-slate-400">{section.body}</p>
+              <p className="muted-copy mt-3">{section.body}</p>
             </article>
           ))}
         </div>

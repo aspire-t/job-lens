@@ -46,7 +46,9 @@ export function BrowserImportButton() {
         本机辅助导入
       </Button>
       <Dialog open={open} title="从当前页面导入" onClose={() => setOpen(false)}>
-        <p className="mb-5 text-xs leading-5 text-muted">请由你本人确认当前页面内容后填写。职览不会访问其他页面，也不会保存招聘平台登录态。</p>
+        <div className="mb-5 rounded-xl border border-white/10 bg-raised p-4">
+          <p className="text-sm leading-6 text-subtle">请由你本人确认当前页面内容后填写。职览不会访问其他页面，也不会保存招聘平台登录态。</p>
+        </div>
         <form onSubmit={submit} className="grid gap-4 sm:grid-cols-2">
           <div><label className="label" htmlFor="browser-title">职位名称</label><Input id="browser-title" value={form.title} onChange={(event) => setForm({ ...form, title: event.target.value })} required /></div>
           <div><label className="label" htmlFor="browser-company">公司名称</label><Input id="browser-company" value={form.company} onChange={(event) => setForm({ ...form, company: event.target.value })} required /></div>

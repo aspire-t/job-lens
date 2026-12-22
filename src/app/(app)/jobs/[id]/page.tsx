@@ -24,53 +24,53 @@ export default async function JobDetailPage({ params }: { params: { id: string }
 
   return (
     <div className="space-y-6">
-      <Link href="/jobs" className="inline-flex items-center gap-2 text-sm text-slate-400 transition hover:text-ink">
+      <Link href="/jobs" className="inline-flex items-center gap-2 text-sm font-medium text-subtle transition hover:text-ink">
         <ArrowLeft className="h-4 w-4" aria-hidden />
         返回岗位看板
       </Link>
-      <section className="panel p-7">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div>
-            <div className="flex flex-wrap items-center gap-2">
-              <h1 className="text-2xl font-semibold">{view.title}</h1>
+
+      <section className="panel p-8">
+        <div className="flex flex-wrap items-start justify-between gap-6">
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-3">
+              <h1 className="text-3xl font-bold leading-tight text-ink">{view.title}</h1>
               <SourceBadge source={view.source} />
             </div>
-            <div className="mt-4 grid gap-2 text-sm text-slate-400 sm:grid-cols-2">
-              <span className="inline-flex items-center gap-2"><Building2 className="h-4 w-4" aria-hidden />{view.company}</span>
-              <span className="inline-flex items-center gap-2"><MapPin className="h-4 w-4" aria-hidden />{view.city}</span>
-              <span className="inline-flex items-center gap-2"><Wallet className="h-4 w-4" aria-hidden />{salaryLabel(view.salaryMin, view.salaryMax)}</span>
-              <span className="inline-flex items-center gap-2"><CalendarClock className="h-4 w-4" aria-hidden />缓存至 {new Date(view.expiresAt).toLocaleDateString('zh-CN')}</span>
+            <p className="mt-3 text-base text-subtle">{view.company}</p>
+            <div className="mt-6 grid gap-3 text-sm text-subtle sm:grid-cols-2">
+              <span className="inline-flex items-center gap-2"><Building2 className="h-4 w-4 text-muted" aria-hidden />{view.company}</span>
+              <span className="inline-flex items-center gap-2"><MapPin className="h-4 w-4 text-muted" aria-hidden />{view.city}</span>
+              <span className="inline-flex items-center gap-2 text-base font-semibold text-ink"><Wallet className="h-4 w-4 text-brand-cyan" aria-hidden />{salaryLabel(view.salaryMin, view.salaryMax)}</span>
+              <span className="inline-flex items-center gap-2"><CalendarClock className="h-4 w-4 text-muted" aria-hidden />缓存至 {new Date(view.expiresAt).toLocaleDateString('zh-CN')}</span>
             </div>
           </div>
-          <div className="rounded-2xl border border-white/10 bg-white/5 px-5 py-4 text-center">
-            <p className="text-xs text-muted">匹配分</p>
-            <p className="mt-1 text-3xl font-semibold text-brand-cyan">{view.score ?? '—'}</p>
+          <div className="min-w-[140px] rounded-2xl border border-cyan-300/20 bg-cyan-400/10 px-6 py-5 text-center">
+            <p className="text-sm text-cyan-200">匹配分</p>
+            <p className="mt-1 text-4xl font-bold text-cyan-100">{view.score ?? '—'}</p>
           </div>
         </div>
-        <div className="mt-6 flex flex-wrap gap-2">
-          <Badge tone="blue">{view.experience ?? '经验未注明'}</Badge>
-          <Badge tone="violet">{view.degree ?? '学历未注明'}</Badge>
+        <div className="mt-7 flex flex-wrap gap-2">
+          {view.experience && view.experience !== '未注明' && <Badge tone="blue">{view.experience}</Badge>}
+          {view.degree && view.degree !== '未注明' && <Badge tone="violet">{view.degree}</Badge>}
           {view.watched && <Badge tone="green">已收藏</Badge>}
         </div>
       </section>
 
-      <section className="panel p-7">
-        <h2 className="text-lg font-semibold">职位描述</h2>
-        <p className="mt-4 whitespace-pre-wrap text-sm leading-7 text-slate-300">{view.description}</p>
+      <section className="panel p-8">
+        <h2 className="section-title">职位描述</h2>
+        <p className="mt-5 whitespace-pre-wrap text-[15px] leading-8 text-subtle">{view.description}</p>
         {view.sourceUrl && (
-          <a href={view.sourceUrl} target="_blank" rel="noreferrer" className="mt-5 inline-block text-sm text-brand-cyan hover:underline">
+          <a href={view.sourceUrl} target="_blank" rel="noreferrer" className="mt-6 inline-block text-sm font-medium text-cyan-200 hover:underline">
             查看原始链接
           </a>
         )}
       </section>
 
-      <section className="panel p-7">
-        <h2 className="text-lg font-semibold">匹配理由</h2>
-        <div className="mt-4 flex flex-wrap items-center gap-2">
-          <MatchScore score={view.score} reasons={view.reasons} />
-        </div>
+      <section className="panel p-8">
+        <h2 className="section-title">匹配理由</h2>
+        <div className="mt-5"><MatchScore score={view.score} reasons={view.reasons} /></div>
         {view.reasons.length > 0 && (
-          <ul className="mt-4 space-y-2 text-sm text-slate-300">
+          <ul className="mt-5 space-y-3 text-[15px] leading-7 text-subtle">
             {view.reasons.map((reason) => <li key={reason}>· {reason}</li>)}
           </ul>
         )}

@@ -12,5 +12,5 @@ export const Textarea = forwardRef<HTMLTextAreaElement, React.TextareaHTMLAttrib
   { className, ...props },
   ref
 ) {
-  return <textarea ref={ref} className={twMerge('field min-h-28 resize-y', className)} {...props} />
+  return <textarea ref={ref} className={twMerge('field h-auto min-h-32 resize-y py-3', className)} {...props} />
 })
