@@ -2,6 +2,7 @@ import { Badge } from '@/components/ui/badge'
 import { sourceLabel } from '@/lib/compliance'
 
 const tones = {
+  demo: 'muted',
   manual: 'blue',
   'browser-assisted': 'cyan',
   'public-api': 'green',

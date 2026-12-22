@@ -12,9 +12,11 @@ import { Button } from '@/components/ui/button'
 import { Dialog } from '@/components/ui/dialog'
 import { useToast } from '@/components/ui/toast'
 import { useJobs } from '@/hooks/useJobs'
+import { useOptions } from '@/hooks/useOptions'
 
 export default function JobsPage() {
   const { jobs, filters, setFilters, loading, reload } = useJobs()
+  const { options } = useOptions()
   const toast = useToast()
   const [view, setView] = useState<'card' | 'table'>('card')
   const [importOpen, setImportOpen] = useState(false)
@@ -79,8 +81,9 @@ export default function JobsPage() {
 
       <JobFiltersBar
         filters={filters}
+        options={options}
         onChange={setFilters}
-        onReset={() => setFilters({ query: '', city: '', source: '', salaryMin: '', watched: false })}
+        onReset={() => setFilters({ query: '', city: '', company: '', experience: '', degree: '', source: '', salaryMin: '', matchMin: '', watched: false })}
       />
 
       {loading ? (

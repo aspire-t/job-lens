@@ -7,14 +7,17 @@ import { Input } from '@/components/ui/input'
 import { MultiValueInput } from './multi-value-input'
 import { SuggestInput } from './suggest-input'
 import { useToast } from '@/components/ui/toast'
+import { useOptions } from '@/hooks/useOptions'
 import { usePreferences } from '@/hooks/usePreferences'
 import type { PreferenceView } from '@/types/job'
 
-const keywordOptions = ['前端', '后端', 'AI', '数据', 'React', 'TypeScript', 'Node.js', 'Python', 'Go', 'Java', 'Vue', '算法', '产品经理']
-const cityOptions = ['北京', '上海', '广州', '深圳', '杭州', '成都', '武汉', '南京', '苏州', '重庆', '西安', '远程']
-const skillOptions = ['React', 'TypeScript', 'JavaScript', 'Vue', 'Node.js', 'Python', 'Go', 'Java', 'SQL', 'PostgreSQL', 'Redis', 'Docker', 'Kubernetes', '机器学习', '数据分析']
-const experienceOptions = ['不限', '应届生', '1-3年', '3-5年', '5-10年', '10年以上']
-const degreeOptions = ['学历不限', '大专', '本科', '硕士', '博士']
+const fallbackOptions = {
+  cities: ['北京', '上海', '深圳', '杭州', '成都', '远程'],
+  keywords: ['前端', '后端', 'AI', '数据', 'React', 'TypeScript', 'Python', 'Go'],
+  skills: ['React', 'TypeScript', 'Python', 'Go', 'SQL', 'Docker'],
+  experience: ['不限', '应届生', '1-3年', '3-5年', '5-10年', '10年以上'],
+  degree: ['学历不限', '大专', '本科', '硕士', '博士']
+}
 
 const weightLabels: Record<keyof PreferenceView['weights'], string> = {
   keyword: '关键词权重',
@@ -27,8 +30,14 @@ export function PreferenceForm() {
   const router = useRouter()
   const toast = useToast()
   const { preference, loading, save } = usePreferences()
+  const { options } = useOptions()
   const [form, setForm] = useState<PreferenceView>(preference)
   const [saving, setSaving] = useState(false)
+  const keywordOptions = options?.keywords ?? fallbackOptions.keywords
+  const cityOptions = options?.cities ?? fallbackOptions.cities
+  const skillOptions = options?.skills ?? fallbackOptions.skills
+  const experienceOptions = options?.experience ?? fallbackOptions.experience
+  const degreeOptions = options?.degree ?? fallbackOptions.degree
 
   useEffect(() => {
     setForm(preference)
@@ -56,7 +65,10 @@ export function PreferenceForm() {
     <form onSubmit={submit} className="space-y-6">
       <section className="panel p-7">
         <h2 className="section-title">筛选偏好</h2>
-        <p className="muted-copy mt-2">可从推荐项中选择，也可以输入自定义内容后按回车添加。</p>
+        <p className="muted-copy mt-2">
+          推荐项来自你已导入的岗位库和常用词表，也可以输入自定义内容后按回车添加。
+          {options && <span className="text-cyan-200"> 当前有 {options.fromLibrary} 条岗位参与推荐。</span>}
+        </p>
         <div className="mt-6 grid gap-6 sm:grid-cols-2">
           <div className="sm:col-span-2">
             <MultiValueInput

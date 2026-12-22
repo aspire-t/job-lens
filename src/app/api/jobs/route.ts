@@ -9,8 +9,12 @@ export async function GET(request: Request) {
   const params = new URL(request.url).searchParams
   const query = params.get('query') ?? ''
   const city = params.get('city') ?? ''
+  const company = params.get('company') ?? ''
+  const experience = params.get('experience') ?? ''
+  const degree = params.get('degree') ?? ''
   const source = params.get('source') ?? ''
   const salaryMin = Number(params.get('salaryMin') ?? '0')
+  const matchMin = Number(params.get('matchMin') ?? '0')
   const watched = params.get('watched') === 'true'
 
   const jobs = await db.job.findMany({
@@ -23,8 +27,12 @@ export async function GET(request: Request) {
         { description: { contains: query } }
       ] } : {}),
       ...(city ? { city: { contains: city } } : {}),
+      ...(company ? { company: { contains: company } } : {}),
+      ...(experience ? { experience: { contains: experience } } : {}),
+      ...(degree ? { degree: { contains: degree } } : {}),
       ...(source ? { source } : {}),
       ...(salaryMin > 0 ? { salaryMin: { gte: salaryMin } } : {}),
+      ...(matchMin > 0 ? { matches: { some: { userId: user.id, score: { gte: matchMin } } } } : {}),
       ...(watched ? { watchlist: { some: { userId: user.id } } } : {})
     },
     include: {

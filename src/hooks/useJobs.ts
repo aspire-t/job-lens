@@ -6,12 +6,19 @@ import type { JobView } from '@/types/job'
 export type JobFilters = {
   query: string
   city: string
+  company: string
+  experience: string
+  degree: string
   source: string
   salaryMin: string
+  matchMin: string
   watched: boolean
 }
 
-const initialFilters: JobFilters = { query: '', city: '', source: '', salaryMin: '', watched: false }
+const initialFilters: JobFilters = {
+  query: '', city: '', company: '', experience: '', degree: '',
+  source: '', salaryMin: '', matchMin: '', watched: false
+}
 
 export function useJobs() {
   const [jobs, setJobs] = useState<JobView[]>([])

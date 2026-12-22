@@ -87,11 +87,11 @@ async function main() {
   for (const job of jobs) {
     const raw = `${job.title}|${job.company}|${job.description}`
     const created = await db.job.upsert({
-      where: { userId_source_sourceKey: { userId: user.id, source: 'manual', sourceKey: job.key } },
+      where: { userId_source_sourceKey: { userId: user.id, source: 'demo', sourceKey: job.key } },
       update: { expiresAt: retention },
       create: {
         userId: user.id,
-        source: 'manual',
+        source: 'demo',
         sourceKey: job.key,
         title: job.title,
         company: job.company,

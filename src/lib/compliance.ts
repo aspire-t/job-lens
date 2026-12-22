@@ -1,6 +1,7 @@
 import { config } from './config'
 
 export const sourceLabels: Record<string, string> = {
+  demo: '演示岗位',
   manual: '手动导入',
   'browser-assisted': '本机辅助导入',
   'public-api': '公开数据源',

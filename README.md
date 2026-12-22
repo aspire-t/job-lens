@@ -49,6 +49,7 @@ npm run test:e2e
 - 不绕过验证码、不换 IP、不养号、不批量打招呼。
 - 数据只进入用户个人空间，不形成公共职位池，不公开售卖。
 - 默认缓存 30 天，用户可删除个人数据。
+- 当前岗位来源、推荐选项来源与演示数据说明见 `docs/data-sources.md`。
 - 详细边界见 `docs/research.md` 与 `docs/compliance.md`。
 
 ## 技术栈

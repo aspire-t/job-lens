@@ -1,4 +1,4 @@
-export type SourceType = 'manual' | 'browser-assisted' | 'public-api' | 'commercial-scraper'
+export type SourceType = 'demo' | 'manual' | 'browser-assisted' | 'public-api' | 'commercial-scraper'
 
 export type JobView = {
   id: string
