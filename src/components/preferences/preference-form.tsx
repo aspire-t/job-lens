@@ -4,9 +4,17 @@ import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { MultiValueInput } from './multi-value-input'
+import { SuggestInput } from './suggest-input'
 import { useToast } from '@/components/ui/toast'
 import { usePreferences } from '@/hooks/usePreferences'
 import type { PreferenceView } from '@/types/job'
+
+const keywordOptions = ['前端', '后端', 'AI', '数据', 'React', 'TypeScript', 'Node.js', 'Python', 'Go', 'Java', 'Vue', '算法', '产品经理']
+const cityOptions = ['北京', '上海', '广州', '深圳', '杭州', '成都', '武汉', '南京', '苏州', '重庆', '西安', '远程']
+const skillOptions = ['React', 'TypeScript', 'JavaScript', 'Vue', 'Node.js', 'Python', 'Go', 'Java', 'SQL', 'PostgreSQL', 'Redis', 'Docker', 'Kubernetes', '机器学习', '数据分析']
+const experienceOptions = ['不限', '应届生', '1-3年', '3-5年', '5-10年', '10年以上']
+const degreeOptions = ['学历不限', '大专', '本科', '硕士', '博士']
 
 const weightLabels: Record<keyof PreferenceView['weights'], string> = {
   keyword: '关键词权重',
@@ -48,28 +56,35 @@ export function PreferenceForm() {
     <form onSubmit={submit} className="space-y-6">
       <section className="panel p-7">
         <h2 className="section-title">筛选偏好</h2>
-        <p className="muted-copy mt-2">用逗号分隔多个值，例如 React,TypeScript。</p>
-        <div className="mt-6 grid gap-5 sm:grid-cols-2">
+        <p className="muted-copy mt-2">可从推荐项中选择，也可以输入自定义内容后按回车添加。</p>
+        <div className="mt-6 grid gap-6 sm:grid-cols-2">
           <div className="sm:col-span-2">
-            <label className="label" htmlFor="keywords">关键词</label>
-            <Input id="keywords" value={form.keywords.join(',')} onChange={(event) => setForm({ ...form, keywords: event.target.value.split(',').map((item) => item.trim()).filter(Boolean) })} />
+            <MultiValueInput
+              id="keywords"
+              label="关键词"
+              values={form.keywords}
+              onChange={(keywords) => setForm({ ...form, keywords })}
+              options={keywordOptions}
+              placeholder="输入关键词后按回车，例如 数据平台"
+              hint="推荐项用于快速选择，自定义内容不会被限制。"
+            />
           </div>
           <div>
-            <label className="label" htmlFor="cities">城市</label>
-            <Input id="cities" value={form.cities.join(',')} onChange={(event) => setForm({ ...form, cities: event.target.value.split(',').map((item) => item.trim()).filter(Boolean) })} />
+            <MultiValueInput
+              id="cities"
+              label="城市"
+              values={form.cities}
+              onChange={(cities) => setForm({ ...form, cities })}
+              options={cityOptions}
+              placeholder="输入城市后按回车"
+            />
           </div>
           <div>
             <label className="label" htmlFor="salaryMin">最低薪资（K）</label>
             <Input id="salaryMin" type="number" min="0" value={form.salaryMin ?? ''} onChange={(event) => setForm({ ...form, salaryMin: event.target.value ? Number(event.target.value) : null })} />
           </div>
-          <div>
-            <label className="label" htmlFor="experience">经验</label>
-            <Input id="experience" value={form.experience} onChange={(event) => setForm({ ...form, experience: event.target.value })} />
-          </div>
-          <div>
-            <label className="label" htmlFor="degree">学历</label>
-            <Input id="degree" value={form.degree} onChange={(event) => setForm({ ...form, degree: event.target.value })} />
-          </div>
+          <SuggestInput id="experience" label="经验" value={form.experience} onChange={(experience) => setForm({ ...form, experience })} options={experienceOptions} placeholder="选择或输入经验要求" />
+          <SuggestInput id="degree" label="学历" value={form.degree} onChange={(degree) => setForm({ ...form, degree })} options={degreeOptions} placeholder="选择或输入学历要求" />
         </div>
       </section>
 
@@ -77,8 +92,14 @@ export function PreferenceForm() {
         <h2 className="section-title">技能与权重</h2>
         <p className="muted-copy mt-2">权重越高，对应条件对匹配分影响越大。</p>
         <div className="mt-6">
-          <label className="label" htmlFor="skills">技能标签</label>
-          <Input id="skills" value={form.skills.join(',')} onChange={(event) => setForm({ ...form, skills: event.target.value.split(',').map((item) => item.trim()).filter(Boolean) })} />
+          <MultiValueInput
+            id="skills"
+            label="技能标签"
+            values={form.skills}
+            onChange={(skills) => setForm({ ...form, skills })}
+            options={skillOptions}
+            placeholder="输入技能后按回车，例如 Prometheus"
+          />
         </div>
         <div className="mt-6 grid gap-5 sm:grid-cols-2">
           {(Object.keys(form.weights) as Array<keyof PreferenceView['weights']>).map((key) => (
