@@ -1,16 +1,6 @@
 import type { Page } from '@playwright/test'
 import { parseFreshness, type FreshnessFields } from '../../../src/lib/freshness'
-
-const RISK_TEXTS = [
-  '安全验证',
-  '验证码',
-  '滑动验证',
-  '访问频繁',
-  '操作过于频繁',
-  '请稍后再试',
-  '异常登录',
-  '风险验证'
-]
+import { classifyPageState, hasLoginWallText } from './risk'
 
 export type JobCard = FreshnessFields & {
   href: string
@@ -39,13 +29,11 @@ export function withFreshness<T extends { rawText: string }>(item: T): T & Fresh
 }
 
 export function hasRiskSignal(text: string) {
-  return RISK_TEXTS.some((item) => text.includes(item))
+  return classifyPageState({ text }).kind === 'risk'
 }
 
-const LOGIN_FORM_TEXTS = ['登录/注册', '请先登录', '登录后查看', '扫码登录', '短信登录', '验证码登录', '密码登录', '立即登录', 'BOSS直聘APP扫码']
-
 export function hasLoginWall(text: string) {
-  return LOGIN_FORM_TEXTS.some((item) => text.includes(item))
+  return hasLoginWallText(text)
 }
 
 export function hasLoggedInSignal(text: string) {

@@ -10,6 +10,8 @@ export type CrawlState = {
   processedKeys: string[]
   daily: { date: string; count: number }
   failures: Array<{ key: string; reason: string }>
+  cooldownUntil?: string | null
+  lastRisk?: { code: string; message: string; at: string } | null
   updatedAt: string
 }
 
@@ -31,6 +33,8 @@ export function createState(keyword: string, city: string, limit: number, dailyL
     processedKeys: [],
     daily: { date: today(), count: 0 },
     failures: [],
+    cooldownUntil: null,
+    lastRisk: null,
     updatedAt: new Date().toISOString()
   }
 }
@@ -43,6 +47,8 @@ export function loadState(path: string): CrawlState | null {
     if (parsed.daily.date !== today()) {
       parsed.daily = { date: today(), count: 0 }
     }
+    parsed.cooldownUntil = parsed.cooldownUntil ?? null
+    parsed.lastRisk = parsed.lastRisk ?? null
     return parsed
   } catch {
     return null
@@ -70,4 +76,22 @@ export function markProcessed(state: CrawlState, keys: string[], count: number) 
 
 export function remainingQuota(state: CrawlState, dailyLimit: number) {
   return Math.max(0, dailyLimit - state.daily.count)
+}
+
+export function markRisk(
+  state: CrawlState,
+  code: string,
+  message: string,
+  now: Date = new Date(),
+  cooldownMs = 30 * 60 * 1000
+) {
+  state.cooldownUntil = new Date(now.getTime() + cooldownMs).toISOString()
+  state.lastRisk = { code, message, at: now.toISOString() }
+}
+
+export function cooldownRemainingMs(state: CrawlState, now: Date = new Date()) {
+  if (!state.cooldownUntil) return 0
+  const until = Date.parse(state.cooldownUntil)
+  if (Number.isNaN(until)) return 0
+  return Math.max(0, until - now.getTime())
 }

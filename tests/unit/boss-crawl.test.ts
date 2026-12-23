@@ -2,12 +2,17 @@ import { mkdtempSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { describe, expect, it } from 'vitest'
+import { buildEnvelope } from '../../scripts/lib/boss-crawl/envelope'
+import { jitteredDelay } from '../../scripts/lib/boss-crawl/pacing'
+import { classifyPageState } from '../../scripts/lib/boss-crawl/risk'
 import { hasRiskSignal, isDetailUsable, withFreshness } from '../../scripts/lib/boss-crawl/selectors'
 import {
+  cooldownRemainingMs,
   createState,
   isProcessed,
   loadState,
   markProcessed,
+  markRisk,
   remainingQuota,
   saveState,
   statePath
@@ -17,6 +22,85 @@ describe('BOSS 采集器', () => {
   it('识别风险提示文本', () => {
     expect(hasRiskSignal('当前访问频繁，请稍后再试')).toBe(true)
     expect(hasRiskSignal('前端工程师 25-40K')).toBe(false)
+  })
+
+  it('按安全验证、登录、空结果、改版分类页面状态', () => {
+    expect(classifyPageState({
+      url: 'https://www.zhipin.com/web/user/safety-check?_security_check=1',
+      text: ''
+    }).kind).toBe('risk')
+    expect(classifyPageState({
+      url: 'https://www.zhipin.com/passport/login?callback=abc',
+      text: ''
+    }).kind).toBe('login')
+    expect(classifyPageState({ status: 429, text: '' }).kind).toBe('risk')
+    expect(classifyPageState({ code: 37, text: '' }).kind).toBe('risk')
+    expect(classifyPageState({ text: '没有找到相关职位', cardCount: 0 }).kind).toBe('empty')
+    expect(classifyPageState({
+      url: 'https://www.zhipin.com/web/geek/jobs',
+      text: '页面加载完成',
+      cardCount: 0
+    }).kind).toBe('changed')
+    expect(classifyPageState({ text: '前端工程师 25-40K', cardCount: 5 })).toEqual({ kind: 'ok', reason: null })
+  })
+
+  it('节流加入抖动且保持上下界', () => {
+    expect(jitteredDelay(2000, () => 0)).toBe(1700)
+    expect(jitteredDelay(2000, () => 1)).toBe(2500)
+    expect(jitteredDelay(2000, () => 0.5)).toBe(2100)
+  })
+
+  it('风险停止后写入冷却并持久化', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'joblens-crawl-risk-'))
+    try {
+      const path = statePath(dir, '前端工程师', '上海')
+      const now = new Date('2026-12-23T10:00:00.000Z')
+      const state = createState('前端工程师', '上海', 10, 30)
+      markRisk(state, 'RISK_DETECTED', '检测到安全验证', now)
+      expect(cooldownRemainingMs(state, now)).toBe(1_800_000)
+      expect(cooldownRemainingMs(state, new Date(now.getTime() + 31 * 60 * 1000))).toBe(0)
+      saveState(path, state)
+      const loaded = loadState(path)
+      expect(loaded?.cooldownUntil).toBe('2026-12-23T10:30:00.000Z')
+      expect(loaded?.lastRisk?.code).toBe('RISK_DETECTED')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('生成统一成功与错误信封', () => {
+    const success = buildEnvelope({
+      ok: true,
+      command: 'crawl:boss',
+      driver: 'playwright',
+      data: { collected: 2 },
+      extra: { pagination: { page: 1 } }
+    })
+    expect(success).toMatchObject({
+      ok: true,
+      schema_version: '1.0',
+      command: 'crawl:boss',
+      driver: 'playwright',
+      data: { collected: 2 },
+      error: null,
+      hints: { next_actions: [], operator_actions: [] },
+      pagination: { page: 1 }
+    })
+    const failure = buildEnvelope({
+      ok: false,
+      command: 'crawl:boss',
+      driver: 'vagent-bridge',
+      error: { code: 'RISK_DETECTED', message: '请手动处理验证', details: { reason: 'risk_url' } },
+      hints: { next_actions: ['手动处理后重试'], operator_actions: ['不要绕过风控'] }
+    })
+    expect(failure).toMatchObject({
+      ok: false,
+      schema_version: '1.0',
+      driver: 'vagent-bridge',
+      data: {},
+      error: { code: 'RISK_DETECTED', message: '请手动处理验证', details: { reason: 'risk_url' } },
+      hints: { next_actions: ['手动处理后重试'], operator_actions: ['不要绕过风控'] }
+    })
   })
 
   it('从可见文本提取新鲜度且不伪造发布日期', () => {
