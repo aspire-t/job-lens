@@ -1,12 +1,16 @@
 import { execFileSync } from 'child_process'
 import { parseFreshness } from '../src/lib/freshness'
 import { importBatch, login, type BossBatchItem, type BossBatchResponse } from './lib/boss-crawl/api'
-import { hasRiskSignal } from './lib/boss-crawl/selectors'
+import { buildEnvelope } from './lib/boss-crawl/envelope'
+import { jitteredDelay } from './lib/boss-crawl/pacing'
+import { classifyPageState } from './lib/boss-crawl/risk'
 import {
+  cooldownRemainingMs,
   createState,
   isProcessed,
   loadState,
   markProcessed,
+  markRisk,
   remainingQuota,
   saveState,
   statePath,
@@ -96,13 +100,8 @@ const EXTRACT_JS = `(() => {
       rawText: lines.join('；').slice(0, 2000)
     });
   }
-  const text = document.body?.textContent || '';
-  return JSON.stringify({
-    jobs,
-    hasLogin: /登录\\/注册|请先登录/.test(text),
-    hasRisk: /安全验证|验证码|滑动验证|访问频繁|操作过于频繁/.test(text),
-    hasEmpty: /没有找到相关职位/.test(text)
-  });
+  const text = (document.body?.innerText || '').slice(0, 5000);
+  return JSON.stringify({ jobs, url: location.href, text });
 })()`
 
 // 在真实 Chrome 页面上下文执行的滚动脚本：滚到列表容器底部触发懒加载
@@ -147,7 +146,7 @@ function parseArgs(): Args {
     city: params.get('city') ?? '全国',
     pages: clamp(params.get('pages'), 8, 1, 20),
     limit: clamp(params.get('limit'), 60, 1, 200),
-    throttle: clamp(params.get('throttle'), 3000, 500, 30000),
+    throttle: clamp(params.get('throttle'), 3000, 1000, 30000),
     dailyLimit: clamp(params.get('daily-limit'), 30, 1, 200),
     confirm: params.get('confirm') ?? '',
     api: params.get('api') ?? 'http://127.0.0.1:3000',
@@ -167,20 +166,9 @@ function log(message: string) {
   process.stderr.write(`[boss-vbcli-crawl] ${message}\n`)
 }
 
-function envelope(data: Record<string, unknown>, extra: Record<string, unknown> = {}) {
-  return {
-    ok: true,
-    schema_version: '1.0',
-    command: 'crawl:boss',
-    driver: 'vagent-bridge',
-    data,
-    error: null,
-    hints: {
-      next_actions: ['查看岗位工作台确认导入结果'],
-      operator_actions: ['请遵守 BOSS 直聘服务协议，遇到安全验证请手动处理']
-    },
-    ...extra
-  }
+const DEFAULT_HINTS = {
+  next_actions: ['查看岗位工作台确认导入结果'],
+  operator_actions: ['请遵守 BOSS 直聘服务协议，遇到安全验证请手动处理']
 }
 
 type VbcliResult = { ok?: boolean; data?: unknown; error?: string; errorCode?: string }
@@ -196,6 +184,18 @@ type VbcliRawJob = {
   degree: string
   description: string
   rawText?: string
+}
+
+function viewJobs(view: Record<string, unknown>) {
+  return Array.isArray(view.jobs) ? view.jobs as VbcliRawJob[] : []
+}
+
+function viewSignal(view: Record<string, unknown>) {
+  return classifyPageState({
+    url: typeof view.url === 'string' ? view.url : '',
+    text: typeof view.text === 'string' ? view.text : '',
+    cardCount: viewJobs(view).length
+  })
 }
 
 function vbcli(bin: string, args: string[], stdin?: string): VbcliResult {
@@ -245,7 +245,7 @@ async function callExec(bin: string, code: string, rebindUrl?: string): Promise<
     if ((result.errorCode === 'workspace_not_bound' || result.errorCode === 'CLI_FAILED') && rebindUrl) {
       log('浏览器会话已释放，重新打开搜索页并继续')
       openSession(bin, rebindUrl)
-      await throttle(2000)
+      await waitJittered(2000)
       const retry = vbcli(bin, ['exec', '--stdin'], code)
       if (retry.ok) {
         const raw = typeof retry.data === 'string' ? retry.data : JSON.stringify(retry.data)
@@ -274,6 +274,10 @@ function throttle(ms: number) {
   return new Promise<void>((done) => setTimeout(done, ms))
 }
 
+function waitJittered(ms: number) {
+  return throttle(Math.max(1000, jitteredDelay(ms)))
+}
+
 async function main() {
   const args = parseArgs()
   if (!args.keyword) throw new CliError('MISSING_KEYWORD', '请提供 --keyword')
@@ -286,6 +290,10 @@ async function main() {
     : createState(args.keyword, args.city, args.limit, args.dailyLimit)
   if (state.keyword !== args.keyword || state.city !== args.city) {
     state = createState(args.keyword, args.city, args.limit, args.dailyLimit)
+  }
+  const cooldown = cooldownRemainingMs(state)
+  if (cooldown > 0) {
+    throw new CliError('COOLDOWN_ACTIVE', `风控冷却中，请约 ${Math.ceil(cooldown / 60000)} 分钟后再试（不要尝试绕过平台风控）`)
   }
   const quota = remainingQuota(state, args.dailyLimit)
   if (quota <= 0) throw new CliError('DAILY_QUOTA_REACHED', '今日采集配额已用完')
@@ -300,39 +308,65 @@ async function main() {
   ensureSession(args.vbcli, searchUrl(args.keyword, cityCode, 1))
 
   const searchPage = searchUrl(args.keyword, cityCode, 1)
-  let stopReason: { code: string; message: string } | null = null
+  let stopReason: { code: string; message: string; reason: string | null } | null = null
   let prevCardCount = -1
   let stagnantRounds = 0
   for (let round = 1; round <= args.pages; round += 1) {
     if (round > 1) {
       await callExec(args.vbcli, SCROLL_JS, searchPage)
-      await throttle(Math.max(1500, args.throttle))
+      await waitJittered(Math.max(1500, args.throttle))
     }
 
     let view: Record<string, unknown> = {}
+    let signal = classifyPageState({ text: '', cardCount: 0 })
     for (let attempt = 0; attempt < 12; attempt += 1) {
-      await throttle(Math.max(800, args.throttle / 2))
+      await waitJittered(Math.max(1000, args.throttle / 2))
       view = await callExec(args.vbcli, EXTRACT_JS, searchPage)
-      const cards = (view.jobs ?? []) as Array<{ sourceUrl: string }>
-      if (view.hasRisk || view.hasLogin || view.hasEmpty) break
-      if (cards.length > prevCardCount) break
+      signal = viewSignal(view)
+      if (signal.kind === 'risk' || signal.kind === 'login' || signal.kind === 'empty') break
+      const cards = viewJobs(view)
+      if (signal.kind === 'ok' && cards.length > prevCardCount) break
     }
 
-    if (view.hasRisk) {
-      stopReason = { code: 'RISK_DETECTED', message: '检测到安全验证或访问频繁提示，已停止；请手动处理' }
+    if (signal.kind === 'risk') {
+      stopReason = {
+        code: 'RISK_DETECTED',
+        message: '检测到安全验证或访问频繁提示，已停止；请手动处理',
+        reason: signal.reason
+      }
       break
     }
-    if (view.hasLogin) {
-      stopReason = { code: 'LOGIN_REQUIRED', message: '当前浏览器未登录 BOSS 直聘，请先在真实 Chrome 登录' }
+    if (signal.kind === 'login') {
+      stopReason = {
+        code: 'LOGIN_REQUIRED',
+        message: '当前浏览器未登录 BOSS 直聘，请先在真实 Chrome 登录',
+        reason: signal.reason
+      }
       break
     }
-    if (view.hasEmpty && (!view.jobs || (view.jobs as unknown[]).length === 0)) {
-      stopReason = { code: 'NO_RESULTS', message: '没有找到相关职位，请检查关键词或城市（城市需使用 BOSS 城市代码）' }
+    if (signal.kind === 'empty') {
+      stopReason = {
+        code: 'NO_RESULTS',
+        message: '没有找到相关职位，请检查关键词或城市（城市需使用 BOSS 城市代码）',
+        reason: signal.reason
+      }
       break
     }
 
-    const pageJobs = (view.jobs ?? []) as VbcliRawJob[]
+    const pageJobs = viewJobs(view)
     const cardCount = pageJobs.length
+    if (signal.kind === 'changed' && cardCount === 0) {
+      if (round === 1 || collected.length === 0) {
+        stopReason = {
+          code: 'PAGE_CHANGED',
+          message: '页面未发现岗位卡片，可能已改版或未加载完成',
+          reason: signal.reason
+        }
+        break
+      }
+      log('当前滚动未发现岗位卡片，停止继续滚动')
+      break
+    }
     if (cardCount < prevCardCount - 15) {
       log('检测到页面重新加载，重置滚动计数')
       prevCardCount = -1
@@ -370,12 +404,30 @@ async function main() {
   }
 
   if (stopReason || collected.length === 0) {
+    const isRisk = stopReason?.code === 'RISK_DETECTED'
+    if (isRisk && stopReason) markRisk(state, stopReason.code, stopReason.message)
     saveState(stateFile, state)
-    emit({
-      ...envelope({ keyword: args.keyword, city: args.city, collected: collected.length, state_file: stateFile }),
+    emit(buildEnvelope({
       ok: !stopReason,
-      error: stopReason ?? null
-    })
+      command: 'crawl:boss',
+      driver: 'vagent-bridge',
+      data: { keyword: args.keyword, city: args.city, collected: collected.length, state_file: stateFile },
+      error: stopReason
+        ? {
+            code: stopReason.code,
+            message: stopReason.message,
+            details: isRisk
+              ? { reason: stopReason.reason, cooldown_until: state.cooldownUntil, state_file: stateFile }
+              : { reason: stopReason.reason, state_file: stateFile }
+          }
+        : null,
+      hints: isRisk
+        ? {
+            next_actions: ['等待冷却结束后手动处理安全验证，再使用 --resume true 续跑'],
+            operator_actions: ['不要尝试绕过平台风控，请在本机浏览器手动完成验证']
+          }
+        : DEFAULT_HINTS
+    }))
     if (stopReason) process.exitCode = 1
     return
   }
@@ -398,7 +450,7 @@ async function main() {
     })
     markProcessed(state, okKeys, okKeys.length)
     saveState(stateFile, state)
-    if (offset + 30 < collected.length) await throttle(1000)
+    if (offset + 30 < collected.length) await waitJittered(1000)
   }
 
   const counts = {
@@ -406,26 +458,32 @@ async function main() {
     duplicate: allResults.filter((item) => item.status === 'duplicate').length,
     failed: allResults.filter((item) => item.status === 'error').length
   }
-  emit(envelope({
-    keyword: args.keyword,
-    city: args.city,
-    requested: effectiveLimit,
-    collected: collected.length,
-    imported: counts.imported,
-    duplicate: counts.duplicate,
-    failed: counts.failed,
-    results: allResults,
-    warnings: allWarnings
-  }, {
-    pagination: { round: state.pageCursor, remaining_quota: remainingQuota(state, args.dailyLimit) }
+  emit(buildEnvelope({
+    ok: true,
+    command: 'crawl:boss',
+    driver: 'vagent-bridge',
+    data: {
+      keyword: args.keyword,
+      city: args.city,
+      requested: effectiveLimit,
+      collected: collected.length,
+      imported: counts.imported,
+      duplicate: counts.duplicate,
+      failed: counts.failed,
+      results: allResults,
+      warnings: allWarnings
+    },
+    hints: DEFAULT_HINTS,
+    extra: {
+      pagination: { round: state.pageCursor, remaining_quota: remainingQuota(state, args.dailyLimit) }
+    }
   }))
 }
 
 main().catch((error: unknown) => {
   const cliError = error instanceof CliError ? error : null
-  emit({
+  emit(buildEnvelope({
     ok: false,
-    schema_version: '1.0',
     command: 'crawl:boss',
     driver: 'vagent-bridge',
     data: {},
@@ -437,6 +495,6 @@ main().catch((error: unknown) => {
       next_actions: [],
       operator_actions: ['请确认真实 Chrome 已登录 BOSS 直聘且 vagent-bridge 扩展已连接，不要绕过平台风控']
     }
-  })
+  }))
   process.exitCode = 1
 })

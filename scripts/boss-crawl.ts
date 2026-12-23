@@ -1,8 +1,11 @@
 import type { BrowserContext } from '@playwright/test'
 import { login, importBatch, type BossBatchItem } from './lib/boss-crawl/api'
+import { buildEnvelope } from './lib/boss-crawl/envelope'
+import { jitteredDelay } from './lib/boss-crawl/pacing'
 import { isDetailUsable } from './lib/boss-crawl/selectors'
 import {
   LoginRequiredError,
+  PageChangedError,
   RiskStopError,
   assertNoRisk,
   gotoLoginPage,
@@ -15,10 +18,12 @@ import {
   throttle
 } from './lib/boss-crawl/session'
 import {
+  cooldownRemainingMs,
   createState,
   isProcessed,
   loadState,
   markProcessed,
+  markRisk,
   remainingQuota,
   saveState,
   statePath,
@@ -107,19 +112,13 @@ function log(message: string) {
   process.stderr.write(`[boss-crawl] ${message}\n`)
 }
 
-function envelope(data: Record<string, unknown>, extra: Record<string, unknown> = {}) {
-  return {
-    ok: true,
-    schema_version: '1.0',
-    command: 'crawl:boss',
-    data,
-    error: null,
-    hints: {
-      next_actions: ['查看岗位工作台确认导入结果'],
-      operator_actions: ['请遵守 BOSS 直聘服务协议，遇到安全验证请手动处理']
-    },
-    ...extra
-  }
+const DEFAULT_HINTS = {
+  next_actions: ['查看岗位工作台确认导入结果'],
+  operator_actions: ['请遵守 BOSS 直聘服务协议，遇到安全验证请手动处理']
+}
+
+function waitJittered(ms: number) {
+  return throttle(Math.max(1000, jitteredDelay(ms)))
 }
 
 async function runLogin(profile: string) {
@@ -131,7 +130,13 @@ async function runLogin(profile: string) {
     await page.waitForTimeout(2000)
     if (await isLoggedIn(page)) {
       await context.close()
-      emit(envelope({ login: true, profile }))
+      emit(buildEnvelope({
+        ok: true,
+        command: 'crawl:boss',
+        driver: 'playwright',
+        data: { login: true, profile },
+        hints: DEFAULT_HINTS
+      }))
       return
     }
   }
@@ -153,6 +158,10 @@ async function main() {
   if (state.keyword !== args.keyword || state.city !== args.city) {
     state = createState(args.keyword, args.city, args.limit, args.dailyLimit)
   }
+  const cooldown = cooldownRemainingMs(state)
+  if (cooldown > 0) {
+    throw new CliError('COOLDOWN_ACTIVE', `风控冷却中，请约 ${Math.ceil(cooldown / 60000)} 分钟后再试（不要尝试绕过平台风控）`)
+  }
   const quota = remainingQuota(state, args.dailyLimit)
   if (quota <= 0) throw new CliError('DAILY_QUOTA_REACHED', '今日采集配额已用完，请明日再试或调整 --daily-limit')
   const effectiveLimit = Math.min(args.limit, quota)
@@ -162,10 +171,18 @@ async function main() {
   const collectedKeys: string[] = []
   let riskError: RiskStopError | null = null
   let loginError: LoginRequiredError | null = null
+  let pageChangedError: PageChangedError | null = null
   let context: BrowserContext | null = null
   const interrupt = () => {
     saveState(stateFile, state)
-    emit({ ...envelope({ interrupted: true, collected: collected.length }), ok: false, error: { code: 'INTERRUPTED', message: '已中断并保存断点' } })
+    emit(buildEnvelope({
+      ok: false,
+      command: 'crawl:boss',
+      driver: 'playwright',
+      data: { interrupted: true, collected: collected.length },
+      error: { code: 'INTERRUPTED', message: '已中断并保存断点' },
+      hints: DEFAULT_HINTS
+    }))
     process.exit(130)
   }
   process.once('SIGINT', interrupt)
@@ -179,7 +196,7 @@ async function main() {
     for (let cursor = state.pageCursor; cursor > 1; cursor -= 1) {
       const moved = await gotoNextPage(page)
       if (!moved) throw new CliError('CURSOR_INVALID', '断点页码超出当前可用结果页，请从头重试')
-      await throttle(args.throttle)
+      await waitJittered(args.throttle)
     }
 
     for (let pageCursor = state.pageCursor; pageCursor <= args.pages; pageCursor += 1) {
@@ -187,7 +204,7 @@ async function main() {
       for (const card of cards) {
         if (collected.length >= effectiveLimit) break
         if (isProcessed(state, card.href) || collectedKeys.includes(card.href)) continue
-        await throttle(args.throttle)
+        await waitJittered(args.throttle)
         const detail = await readDetail(context, card.href)
         if (!isDetailUsable(detail)) {
           state.failures.push({ key: card.href, reason: '字段不足' })
@@ -216,11 +233,12 @@ async function main() {
       if (!moved) break
       state.pageCursor = pageCursor + 1
       saveState(stateFile, state)
-      await throttle(args.throttle)
+      await waitJittered(args.throttle)
     }
   } catch (error) {
     if (error instanceof RiskStopError) riskError = error
     else if (error instanceof LoginRequiredError) loginError = error
+    else if (error instanceof PageChangedError) pageChangedError = error
     else throw error
   } finally {
     process.off('SIGINT', interrupt)
@@ -228,36 +246,80 @@ async function main() {
   }
 
   if (loginError) {
-    emit({
-      ...envelope({ keyword: args.keyword, city: args.city, collected: 0 }),
+    emit(buildEnvelope({
       ok: false,
-      error: { code: loginError.code, message: loginError.message },
+      command: 'crawl:boss',
+      driver: 'playwright',
+      data: { keyword: args.keyword, city: args.city, collected: 0 },
+      error: {
+        code: loginError.code,
+        message: loginError.message,
+        details: { reason: loginError.reason, state_file: stateFile }
+      },
       hints: {
         next_actions: ['先运行 npm run crawl:boss -- --login true，在浏览器中登录 BOSS 后重新采集'],
         operator_actions: ['请在你本机浏览器手动扫码登录 BOSS 直聘，登录态仅保存在本机 Profile，服务端不读取']
       }
-    })
+    }))
     process.exitCode = 1
     return
   }
 
   if (riskError) {
+    markRisk(state, riskError.code, riskError.message)
     saveState(stateFile, state)
-    emit({
-      ...envelope({ keyword: args.keyword, city: args.city, collected: collected.length, state_file: stateFile }),
+    emit(buildEnvelope({
       ok: false,
-      error: { code: riskError.code, message: riskError.message },
+      command: 'crawl:boss',
+      driver: 'playwright',
+      data: { keyword: args.keyword, city: args.city, collected: collected.length, state_file: stateFile },
+      error: {
+        code: riskError.code,
+        message: riskError.message,
+        details: {
+          reason: riskError.reason,
+          cooldown_until: state.cooldownUntil,
+          state_file: stateFile
+        }
+      },
       hints: {
-        next_actions: ['手动处理安全验证后使用 --resume true 续跑'],
+        next_actions: ['等待冷却结束后手动处理安全验证，再使用 --resume true 续跑'],
         operator_actions: ['不要尝试绕过平台风控，请在本机浏览器手动完成验证']
       }
-    })
+    }))
+    process.exitCode = 1
+    return
+  }
+
+  if (pageChangedError) {
+    saveState(stateFile, state)
+    emit(buildEnvelope({
+      ok: false,
+      command: 'crawl:boss',
+      driver: 'playwright',
+      data: { keyword: args.keyword, city: args.city, collected: collected.length, state_file: stateFile },
+      error: {
+        code: pageChangedError.code,
+        message: pageChangedError.message,
+        details: { state_file: stateFile }
+      },
+      hints: {
+        next_actions: ['确认 BOSS 搜索页结构或稍后重试'],
+        operator_actions: ['请勿尝试绕过平台风控；页面改版时更新本机选择器']
+      }
+    }))
     process.exitCode = 1
     return
   }
 
   if (!collected.length) {
-    emit(envelope({ keyword: args.keyword, city: args.city, collected: 0, imported: 0, duplicate: 0, failed: 0 }))
+    emit(buildEnvelope({
+      ok: true,
+      command: 'crawl:boss',
+      driver: 'playwright',
+      data: { keyword: args.keyword, city: args.city, collected: 0, imported: 0, duplicate: 0, failed: 0 },
+      hints: DEFAULT_HINTS
+    }))
     return
   }
 
@@ -281,27 +343,34 @@ async function main() {
     duplicate: imported.results?.filter((item) => item.status === 'duplicate').length ?? 0,
     failed: imported.results?.filter((item) => item.status === 'error').length ?? 0
   }
-  emit(envelope({
-    keyword: args.keyword,
-    city: args.city,
-    requested: effectiveLimit,
-    collected: collected.length,
-    imported: counts.imported,
-    duplicate: counts.duplicate,
-    failed: counts.failed,
-    results: imported.results ?? [],
-    warnings: imported.warnings ?? []
-  }, {
-    pagination: { page: state.pageCursor, remaining_quota: remainingQuota(state, args.dailyLimit) }
+  emit(buildEnvelope({
+    ok: true,
+    command: 'crawl:boss',
+    driver: 'playwright',
+    data: {
+      keyword: args.keyword,
+      city: args.city,
+      requested: effectiveLimit,
+      collected: collected.length,
+      imported: counts.imported,
+      duplicate: counts.duplicate,
+      failed: counts.failed,
+      results: imported.results ?? [],
+      warnings: imported.warnings ?? []
+    },
+    hints: DEFAULT_HINTS,
+    extra: {
+      pagination: { page: state.pageCursor, remaining_quota: remainingQuota(state, args.dailyLimit) }
+    }
   }))
 }
 
 main().catch((error: unknown) => {
   const cliError = error instanceof CliError ? error : null
-  emit({
+  emit(buildEnvelope({
     ok: false,
-    schema_version: '1.0',
     command: 'crawl:boss',
+    driver: 'playwright',
     data: {},
     error: {
       code: cliError?.code ?? 'CRAWL_FAILED',
@@ -311,6 +380,6 @@ main().catch((error: unknown) => {
       next_actions: [],
       operator_actions: ['请确认本机浏览器已登录 BOSS 直聘且页面可见，不要绕过平台风控']
     }
-  })
+  }))
   process.exitCode = 1
 })
