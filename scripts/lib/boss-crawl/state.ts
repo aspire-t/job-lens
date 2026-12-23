@@ -95,3 +95,28 @@ export function cooldownRemainingMs(state: CrawlState, now: Date = new Date()) {
   if (Number.isNaN(until)) return 0
   return Math.max(0, until - now.getTime())
 }
+
+export function resolveCrawlState(input: {
+  stateFile: string
+  keyword: string
+  city: string
+  limit: number
+  dailyLimit: number
+  resume: boolean
+  now?: Date
+}): { state: CrawlState; cooldownMs: number } {
+  const now = input.now ?? new Date()
+  const saved = loadState(input.stateFile)
+  const sameQuery = saved && saved.keyword === input.keyword && saved.city === input.city
+  let state: CrawlState
+  if (input.resume && sameQuery) {
+    state = saved
+  } else if (sameQuery) {
+    state = createState(input.keyword, input.city, input.limit, input.dailyLimit)
+    state.cooldownUntil = saved.cooldownUntil ?? null
+    state.lastRisk = saved.lastRisk ?? null
+  } else {
+    state = createState(input.keyword, input.city, input.limit, input.dailyLimit)
+  }
+  return { state, cooldownMs: cooldownRemainingMs(state, now) }
+}

@@ -125,7 +125,8 @@ npm run crawl:boss -- --keyword "前端工程师" --city "上海" --limit 10 --r
 - 新鲜度字段属于平台页面可见元数据：`publishStatus` 只根据可见文案映射为 `new`（一周内发布）、`recruiting`（招聘中）或 `unknown`；`hrActiveLabel` 只保留可见活跃文案；`postedAt` 仅在页面明确给出真实日期时填写，否则为 `null`。不根据首次发现时间推算或伪造发布时间。
 - 批量任务串行执行，单批不超过 30 条，默认每日配额 30 条，页间、岗位间与批次间等待使用抖动节流且不少于 1 秒。
 - 统一页面状态识别：风险（风险 URL、403/429、`code=37` 或风险文案）、登录墙、无结果、页面改版（0 张岗位卡片）分别返回 `RISK_DETECTED`、`LOGIN_REQUIRED`、`NO_RESULTS`、`PAGE_CHANGED`，不把页面改版误判为风险。
-- 遇到风险状态立即停止并保存断点，同时写入 30 分钟冷却；再次启动若仍在冷却期返回 `COOLDOWN_ACTIVE`。不自动重试、不绕过验证码/风控/签名、不换 IP、不轮换账号、不规避 `code=37`。
+- 遇到风险状态立即停止并保存断点，同时写入 30 分钟冷却；再次启动（无论是否 `--resume true`）若仍在冷却期返回 `COOLDOWN_ACTIVE`。不自动重试、不绕过验证码/风控/签名、不换 IP、不轮换账号、不规避 `code=37`。
+- 风险识别只被动观察当前导航与页面已有响应状态（如 403/429、接口 JSON `code=37`）以及页面可见文本与 URL，不额外请求接口或隐藏详情。
 - 所有脚本输出统一 JSON 信封；错误信封的 `details` 包含 `reason`，风险错误还包含 `cooldown_until`，并指向 `state_file`。
 - 导入岗位标记为“BOSS 直聘本机导入”，来源值为 `boss-zhipin`。
 

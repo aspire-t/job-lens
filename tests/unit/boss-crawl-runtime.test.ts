@@ -1,0 +1,227 @@
+import { describe, expect, it, vi } from 'vitest'
+import { EXTRACT_JS, stopReasonForSignal, viewSignal } from '../../scripts/lib/boss-crawl/bridge'
+import { classifyPageState } from '../../scripts/lib/boss-crawl/risk'
+import {
+  RiskStopError,
+  gotoSearchPage
+} from '../../scripts/lib/boss-crawl/session'
+import {
+  cooldownRemainingMs,
+  markRisk,
+  resolveCrawlState,
+  saveState,
+  statePath,
+  createState
+} from '../../scripts/lib/boss-crawl/state'
+import { mkdtempSync, rmSync } from 'fs'
+import { tmpdir } from 'os'
+import { join } from 'path'
+
+function fakeNavigationPage(input: {
+  url?: string
+  response?: {
+    url: string
+    status: number
+    headers?: Record<string, string>
+    body?: unknown
+  } | null
+}) {
+  let currentUrl = input.url ?? 'about:blank'
+  const evaluate = vi.fn(async () => '前端工程师 25-40K')
+  const waitForTimeout = vi.fn(async () => undefined)
+  return {
+    url: () => currentUrl,
+    goto: vi.fn(async (target: string) => {
+      currentUrl = target
+      if (!input.response) return null
+      const response = input.response
+      return {
+        url: () => response.url,
+        status: () => response.status,
+        headers: () => response.headers ?? {},
+        json: async () => response.body ?? {}
+      }
+    }),
+    waitForLoadState: vi.fn(async () => undefined),
+    waitForTimeout,
+    evaluate,
+    on: vi.fn()
+  }
+}
+
+describe('BOSS 采集运行时风险与冷却', () => {
+  it('Playwright 搜索导航收到 429 时停止并返回 risk_status', async () => {
+    const page = fakeNavigationPage({
+      response: {
+        url: 'https://www.zhipin.com/web/geek/jobs?query=前端',
+        status: 429
+      }
+    })
+    await expect(gotoSearchPage(page as never, '前端', '上海')).rejects.toMatchObject({
+      code: 'RISK_DETECTED',
+      reason: 'risk_status'
+    })
+  })
+
+  it('Playwright 被动观察到接口 code=37 时停止', async () => {
+    const page = fakeNavigationPage({
+      response: {
+        url: 'https://www.zhipin.com/wapi/zpgeek/search/joblist.json?query=前端',
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+        body: { code: 37, message: '访问频繁' }
+      }
+    })
+    await expect(gotoSearchPage(page as never, '前端', '上海')).rejects.toMatchObject({
+      code: 'RISK_DETECTED',
+      reason: 'risk_code'
+    })
+  })
+
+  it('观察到安全验证 URL 时立即停止而不是等待跳过', async () => {
+    const securityUrl = 'https://www.zhipin.com/web/user/safety-check?_security_check=1'
+    const page = fakeNavigationPage({
+      url: securityUrl,
+      response: {
+        url: securityUrl,
+        status: 200
+      }
+    })
+    await expect(gotoSearchPage(page as never, '前端', '上海')).rejects.toBeInstanceOf(RiskStopError)
+    expect(page.waitForTimeout).not.toHaveBeenCalled()
+  })
+
+  it('非 resume 启动也会读取并阻止已持久化的冷却', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'joblens-cooldown-'))
+    try {
+      const path = statePath(dir, '前端工程师', '上海')
+      const now = new Date('2026-12-23T10:00:00.000Z')
+      const state = createState('前端工程师', '上海', 10, 30)
+      markRisk(state, 'RISK_DETECTED', '检测到安全验证', now)
+      saveState(path, state)
+
+      const normal = resolveCrawlState({
+        stateFile: path,
+        keyword: '前端工程师',
+        city: '上海',
+        limit: 10,
+        dailyLimit: 30,
+        resume: false,
+        now: new Date(now.getTime() + 60_000)
+      })
+      const resumed = resolveCrawlState({
+        stateFile: path,
+        keyword: '前端工程师',
+        city: '上海',
+        limit: 10,
+        dailyLimit: 30,
+        resume: true,
+        now: new Date(now.getTime() + 60_000)
+      })
+      expect(normal.cooldownMs).toBeGreaterThan(0)
+      expect(resumed.cooldownMs).toBeGreaterThan(0)
+      expect(normal.state.cooldownUntil).toBe('2026-12-23T10:30:00.000Z')
+      expect(resumed.state.cooldownUntil).toBe('2026-12-23T10:30:00.000Z')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('非 resume 重置进度时保留冷却元数据', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'joblens-cooldown-reset-'))
+    try {
+      const path = statePath(dir, '前端工程师', '上海')
+      const state = createState('前端工程师', '上海', 10, 30)
+      state.pageCursor = 3
+      state.processedKeys = ['old']
+      state.lastRisk = { code: 'RISK_DETECTED', message: '历史风险', at: '2026-12-23T09:00:00.000Z' }
+      state.cooldownUntil = '2026-12-23T09:30:00.000Z'
+      saveState(path, state)
+
+      const resolved = resolveCrawlState({
+        stateFile: path,
+        keyword: '前端工程师',
+        city: '上海',
+        limit: 10,
+        dailyLimit: 30,
+        resume: false,
+        now: new Date('2026-12-23T10:00:00.000Z')
+      })
+      expect(resolved.state.pageCursor).toBe(1)
+      expect(resolved.state.processedKeys).toEqual([])
+      expect(resolved.state.lastRisk?.message).toBe('历史风险')
+      expect(cooldownRemainingMs(resolved.state, new Date('2026-12-23T10:00:00.000Z'))).toBe(0)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('vbcli 在完整可见文本末尾识别风险，不因截断漏报', () => {
+    const longText = '前端工程师 25-40K\n'.repeat(400) + '安全验证'
+    const fakeDocument = {
+      querySelectorAll: () => [],
+      body: { innerText: longText }
+    }
+    const fakeLocation = { href: 'https://www.zhipin.com/web/geek/jobs?query=前端' }
+    const fakePerformance = {
+      getEntriesByType: () => []
+    }
+    const evaluate = new Function(
+      'document',
+      'location',
+      'performance',
+      `return ${EXTRACT_JS}`
+    ) as (
+      document: typeof fakeDocument,
+      location: typeof fakeLocation,
+      performance: typeof fakePerformance
+    ) => string
+    const payload = JSON.parse(evaluate(fakeDocument, fakeLocation, fakePerformance))
+    expect(payload.signal).toMatchObject({ kind: 'risk', reason: 'risk_text' })
+    expect(viewSignal(payload).kind).toBe('risk')
+  })
+
+  it('vbcli 根据 passive 响应状态识别 429', () => {
+    const fakeDocument = {
+      querySelectorAll: () => [],
+      body: { innerText: '前端工程师 25-40K' }
+    }
+    const fakeLocation = { href: 'https://www.zhipin.com/web/geek/jobs?query=前端' }
+    const fakePerformance = {
+      getEntriesByType: (type: string) => type === 'navigation'
+        ? [{ responseStatus: 429 }]
+        : []
+    }
+    const evaluate = new Function(
+      'document',
+      'location',
+      'performance',
+      `return ${EXTRACT_JS}`
+    ) as (
+      document: typeof fakeDocument,
+      location: typeof fakeLocation,
+      performance: typeof fakePerformance
+    ) => string
+    const payload = JSON.parse(evaluate(fakeDocument, fakeLocation, fakePerformance))
+    expect(viewSignal(payload)).toMatchObject({ kind: 'risk', reason: 'risk_status' })
+  })
+
+  it('vbcli 后续轮次页面改版时返回 PAGE_CHANGED', () => {
+    const stop = stopReasonForSignal({ kind: 'changed', reason: 'page_changed' })
+    expect(stop).toMatchObject({ code: 'PAGE_CHANGED', reason: 'page_changed' })
+  })
+
+  it('登录验证码文案归类为登录而不是风控', () => {
+    const login = classifyPageState({
+      url: 'https://www.zhipin.com/passport/login?callback=abc',
+      text: '验证码登录'
+    })
+    expect(login).toMatchObject({ kind: 'login', reason: 'login_url' })
+    const wall = classifyPageState({
+      url: 'https://www.zhipin.com/web/geek/jobs',
+      text: '验证码登录'
+    })
+    expect(wall.kind).toBe('login')
+    expect(classifyPageState({ text: '请输入验证码' }).kind).toBe('risk')
+  })
+})

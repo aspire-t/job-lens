@@ -1,6 +1,7 @@
 import { chromium, type BrowserContext, type Page } from '@playwright/test'
 import { mkdirSync } from 'fs'
 import { resolve } from 'path'
+import { attachRiskLatch, latchedRiskSignal, observeResponse } from './page-risk'
 import { classifyPageState } from './risk'
 import {
   extractJobCards,
@@ -32,6 +33,13 @@ export class PageChangedError extends Error {
 }
 
 export async function assertNoRisk(page: Page) {
+  const latched = await latchedRiskSignal(page)
+  if (latched?.kind === 'risk') {
+    throw new RiskStopError(
+      '检测到安全验证或访问频繁提示，已停止；请在本机浏览器手动处理',
+      latched.reason
+    )
+  }
   const text = await readVisibleText(page)
   const signal = classifyPageState({ url: page.url(), text })
   if (signal.kind === 'risk') {
@@ -58,15 +66,25 @@ export async function openSession(profile: string): Promise<BrowserContext> {
   await context.addInitScript(() => {
     Object.assign(globalThis, { __name: (fn: unknown) => fn })
   })
+  context.pages().forEach((page) => attachRiskLatch(page))
+  context.on('page', (page) => attachRiskLatch(page))
   return context
+}
+
+async function currentRiskSignal(page: Page) {
+  const latched = await latchedRiskSignal(page)
+  if (latched?.kind === 'risk') return latched
+  return classifyPageState({ url: page.url(), text: '' })
 }
 
 async function waitForStable(page: Page) {
   await page.waitForLoadState('domcontentloaded').catch(() => undefined)
   for (let attempt = 0; attempt < 12; attempt += 1) {
+    const before = await currentRiskSignal(page)
+    if (before.kind === 'risk') return
     await page.waitForTimeout(700)
-    const url = page.url()
-    if (url.includes('_security_check')) continue
+    const after = await currentRiskSignal(page)
+    if (after.kind === 'risk') return
     const text = await readVisibleText(page)
     if (text && !text.includes('加载中，请稍候')) return
   }
@@ -96,6 +114,8 @@ export async function gotoLoginPage(page: Page) {
 export async function isLoggedIn(page: Page) {
   const url = page.url()
   if (!url || url === 'about:blank' || url.includes('/passport/login')) return false
+  const latched = await latchedRiskSignal(page)
+  if (latched?.kind === 'risk') return false
   const text = await readVisibleText(page)
   if (!text) return false
   const signal = classifyPageState({ url, text })
@@ -105,15 +125,18 @@ export async function isLoggedIn(page: Page) {
 }
 
 export async function gotoSearchPage(page: Page, keyword: string, city: string, cityCode?: string) {
+  attachRiskLatch(page)
   const url = new URL('https://www.zhipin.com/web/geek/jobs')
   url.searchParams.set('query', keyword)
   url.searchParams.set('city', cityCode || city)
-  await page.goto(url.toString(), { waitUntil: 'domcontentloaded', timeout: 30000 })
+  const response = await page.goto(url.toString(), { waitUntil: 'domcontentloaded', timeout: 30000 })
+  await observeResponse(page, response)
   await waitForStable(page)
   await assertNoRisk(page)
 }
 
 export async function gotoNextPage(page: Page) {
+  attachRiskLatch(page)
   const next = page.locator('a[class*="next"], button[class*="next"], .page-next').first()
   if (await next.count() === 0) return false
   await next.click()
@@ -137,8 +160,10 @@ export async function readCards(page: Page): Promise<JobCard[]> {
 
 export async function readDetail(context: BrowserContext, href: string): Promise<JobDetail> {
   const detailPage = await context.newPage()
+  attachRiskLatch(detailPage)
   try {
-    await detailPage.goto(href, { waitUntil: 'domcontentloaded', timeout: 30000 })
+    const response = await detailPage.goto(href, { waitUntil: 'domcontentloaded', timeout: 30000 })
+    await observeResponse(detailPage, response)
     await waitForStable(detailPage)
     await assertNoRisk(detailPage)
     return await extractJobDetail(detailPage)

@@ -5,10 +5,13 @@ export type PageSignal = {
   reason: string | null
 }
 
-const RISK_TEXTS = [
+export const RISK_TEXTS = [
   '安全验证',
-  '验证码',
+  '请输入验证码',
+  '验证码错误',
+  '图形验证码',
   '滑动验证',
+  '滑块验证',
   '访问频繁',
   '操作过于频繁',
   '请稍后再试',
@@ -19,7 +22,7 @@ const RISK_TEXTS = [
   '当前访问存在异常'
 ]
 
-const LOGIN_FORM_TEXTS = [
+export const LOGIN_FORM_TEXTS = [
   '登录/注册',
   '请先登录',
   '登录后查看',

@@ -3,9 +3,10 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 import { describe, expect, it } from 'vitest'
 import { buildEnvelope } from '../../scripts/lib/boss-crawl/envelope'
+import { parseFreshnessParts, parseHrActiveLabel } from '../../src/lib/freshness'
 import { jitteredDelay } from '../../scripts/lib/boss-crawl/pacing'
 import { classifyPageState } from '../../scripts/lib/boss-crawl/risk'
-import { hasRiskSignal, isDetailUsable, withFreshness } from '../../scripts/lib/boss-crawl/selectors'
+import { extractJobDetail, hasRiskSignal, isDetailUsable, withFreshness } from '../../scripts/lib/boss-crawl/selectors'
 import {
   cooldownRemainingMs,
   createState,
@@ -115,6 +116,65 @@ describe('BOSS 采集器', () => {
     expect(card.publishStatus).toBe('new')
     expect(card.postedAt).toBeNull()
     expect(card.hrActiveLabel).toBe('刚刚活跃')
+  })
+
+  it('详情新鲜度只读取目标岗位状态与招聘者区域', async () => {
+    const elements: Record<string, { textContent: string }> = {
+      '.job-title': { textContent: '前端工程师' },
+      '.company-name': { textContent: '星环科技' },
+      '.job-address': { textContent: '上海' },
+      '.salary': { textContent: '25-40K' },
+      '.job-experience': { textContent: '3-5年' },
+      '.job-degree': { textContent: '本科' },
+      '.job-detail': { textContent: '负责前端架构与组件建设，熟悉 React 与 TypeScript。' },
+      '.job-status': { textContent: '招聘中' },
+      '.job-boss-info': { textContent: '3日内活跃' }
+    }
+    const originalDocument = (globalThis as { document?: unknown }).document
+    ;(globalThis as { document?: unknown }).document = {
+      body: { innerText: '在线简历\n推荐职位\n最新\n在线' },
+      querySelector: (selector: string) => elements[selector.trim()] ?? null
+    }
+    try {
+      const page = { evaluate: async (fn: (arg?: unknown) => unknown, arg?: unknown) => fn(arg) }
+      const detail = await extractJobDetail(page as never)
+      expect(detail.publishStatus).toBe('recruiting')
+      expect(detail.hrActiveLabel).toBe('3日内活跃')
+      expect(detail.postedAt).toBeNull()
+    } finally {
+      ;(globalThis as { document?: unknown }).document = originalDocument
+    }
+  })
+
+  it('详情缺少目标元数据时不从导航或推荐职位污染新鲜度', async () => {
+    const elements: Record<string, { textContent: string }> = {
+      '.job-title': { textContent: '前端工程师' },
+      '.company-name': { textContent: '星环科技' },
+      '.job-detail': { textContent: '负责前端架构与组件建设，熟悉 React 与 TypeScript。' }
+    }
+    const originalDocument = (globalThis as { document?: unknown }).document
+    ;(globalThis as { document?: unknown }).document = {
+      body: { innerText: '在线简历\n推荐职位\n最新\n在线' },
+      querySelector: (selector: string) => elements[selector.trim()] ?? null
+    }
+    try {
+      const page = { evaluate: async (fn: (arg?: unknown) => unknown, arg?: unknown) => fn(arg) }
+      const detail = await extractJobDetail(page as never)
+      expect(detail.publishStatus).toBe('unknown')
+      expect(detail.hrActiveLabel).toBeNull()
+    } finally {
+      ;(globalThis as { document?: unknown }).document = originalDocument
+    }
+  })
+
+  it('不把在线简历误识别为 HR 在线', () => {
+    expect(parseHrActiveLabel('在线简历')).toBeNull()
+    expect(parseHrActiveLabel('在线')).toBe('在线')
+    expect(parseFreshnessParts({ statusText: '招聘中', hrText: '3日内活跃' })).toEqual({
+      publishStatus: 'recruiting',
+      postedAt: null,
+      hrActiveLabel: '3日内活跃'
+    })
   })
 
   it('拒绝字段不足的详情', () => {

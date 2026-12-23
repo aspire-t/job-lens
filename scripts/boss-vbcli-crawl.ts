@@ -1,20 +1,25 @@
 import { execFileSync } from 'child_process'
 import { parseFreshness } from '../src/lib/freshness'
 import { importBatch, login, type BossBatchItem, type BossBatchResponse } from './lib/boss-crawl/api'
+import {
+  EXTRACT_JS,
+  SCROLL_JS,
+  stopReasonForSignal,
+  viewJobs,
+  viewSignal,
+  type CrawlStopReason,
+  type VbcliRawJob
+} from './lib/boss-crawl/bridge'
 import { buildEnvelope } from './lib/boss-crawl/envelope'
 import { jitteredDelay } from './lib/boss-crawl/pacing'
-import { classifyPageState } from './lib/boss-crawl/risk'
 import {
-  cooldownRemainingMs,
-  createState,
   isProcessed,
-  loadState,
   markProcessed,
   markRisk,
   remainingQuota,
+  resolveCrawlState,
   saveState,
-  statePath,
-  type CrawlState
+  statePath
 } from './lib/boss-crawl/state'
 
 class CliError extends Error {
@@ -62,60 +67,6 @@ const CITY_CODES: Record<string, string> = {
   东莞: '101280800',
   佛山: '101280500'
 }
-
-// 在真实 Chrome 页面上下文执行的卡片提取脚本（只读当前可见 DOM）
-const EXTRACT_JS = `(() => {
-  const anchors = Array.from(document.querySelectorAll('ul.rec-job-list a[href*="/job_detail/"]'))
-    .filter(a => a.href.includes('/job_detail/') && a.href.length > 40);
-  const seen = new Set();
-  const jobs = [];
-  for (const a of anchors) {
-    const cleanUrl = a.href.split('?')[0];
-    if (seen.has(cleanUrl)) continue;
-    seen.add(cleanUrl);
-    const title = (a.innerText || '').trim();
-    if (!title || title === '查看更多信息') continue;
-    let card = a.closest('li');
-    if (!card || (card.innerText || '').length < 10) card = a.closest('div[class*="job-card"]') || a.parentElement?.parentElement;
-    const lines = (card?.innerText || '').split('\\n').map(s => s.trim()).filter(Boolean);
-    const pick = (re) => lines.find(l => re.test(l)) || '';
-    const salaryRaw = pick(/K|薪|面议|元/) || '';
-    const exp = pick(/年|经验不限|在校|应届/) || '未注明';
-    const degree = pick(/本科|大专|硕士|博士|学历不限|高中|中专/) || '未注明';
-    const cityLine = lines.find(l => l.includes('·') && !l.includes('K')) || '';
-    const city = cityLine.split('·')[0] || '上海';
-    const companyIdx = lines.findIndex(l => l === salaryRaw);
-    const company = (companyIdx >= 0 && lines[companyIdx + 3]) ? lines[companyIdx + 3] : (lines[lines.length - 1] || '未注明');
-    const salary = /[\\uE000-\\uF8FF]/.test(salaryRaw) ? '面议' : (salaryRaw || '面议');
-    jobs.push({
-      sourceUrl: cleanUrl,
-      url: location.href,
-      title,
-      company: company.slice(0, 60),
-      city,
-      salary,
-      experience: exp,
-      degree,
-      description: lines.join('；').slice(0, 1000),
-      rawText: lines.join('；').slice(0, 2000)
-    });
-  }
-  const text = (document.body?.innerText || '').slice(0, 5000);
-  return JSON.stringify({ jobs, url: location.href, text });
-})()`
-
-// 在真实 Chrome 页面上下文执行的滚动脚本：滚到列表容器底部触发懒加载
-const SCROLL_JS = `(() => {
-  const els = Array.from(document.querySelectorAll('*'))
-    .filter(e => e.scrollHeight > e.clientHeight + 100 && e.clientHeight > 400);
-  const scroller = els.sort((a, b) => b.scrollHeight - a.scrollHeight)[0];
-  if (scroller) {
-    scroller.scrollTop = scroller.scrollHeight;
-    scroller.dispatchEvent(new Event('scroll', { bubbles: true }));
-  }
-  window.scrollTo(0, document.documentElement.scrollHeight);
-  return JSON.stringify({ scrolled: !!scroller, cards: document.querySelectorAll('ul.rec-job-list li.job-card-box').length });
-})()`
 
 function parseArgs(): Args {
   const params = new Map<string, string>()
@@ -172,31 +123,6 @@ const DEFAULT_HINTS = {
 }
 
 type VbcliResult = { ok?: boolean; data?: unknown; error?: string; errorCode?: string }
-
-type VbcliRawJob = {
-  sourceUrl: string
-  url?: string
-  title: string
-  company: string
-  city: string
-  salary: string
-  experience: string
-  degree: string
-  description: string
-  rawText?: string
-}
-
-function viewJobs(view: Record<string, unknown>) {
-  return Array.isArray(view.jobs) ? view.jobs as VbcliRawJob[] : []
-}
-
-function viewSignal(view: Record<string, unknown>) {
-  return classifyPageState({
-    url: typeof view.url === 'string' ? view.url : '',
-    text: typeof view.text === 'string' ? view.text : '',
-    cardCount: viewJobs(view).length
-  })
-}
 
 function vbcli(bin: string, args: string[], stdin?: string): VbcliResult {
   try {
@@ -285,15 +211,16 @@ async function main() {
 
   const cityCode = CITY_CODES[args.city] ?? (/^\d{9}$/.test(args.city) ? args.city : '')
   const stateFile = statePath(args.stateDir, args.keyword, args.city)
-  let state: CrawlState = args.resume
-    ? (loadState(stateFile) ?? createState(args.keyword, args.city, args.limit, args.dailyLimit))
-    : createState(args.keyword, args.city, args.limit, args.dailyLimit)
-  if (state.keyword !== args.keyword || state.city !== args.city) {
-    state = createState(args.keyword, args.city, args.limit, args.dailyLimit)
-  }
-  const cooldown = cooldownRemainingMs(state)
-  if (cooldown > 0) {
-    throw new CliError('COOLDOWN_ACTIVE', `风控冷却中，请约 ${Math.ceil(cooldown / 60000)} 分钟后再试（不要尝试绕过平台风控）`)
+  const { state, cooldownMs } = resolveCrawlState({
+    stateFile,
+    keyword: args.keyword,
+    city: args.city,
+    limit: args.limit,
+    dailyLimit: args.dailyLimit,
+    resume: args.resume
+  })
+  if (cooldownMs > 0) {
+    throw new CliError('COOLDOWN_ACTIVE', `风控冷却中，请约 ${Math.ceil(cooldownMs / 60000)} 分钟后再试（不要尝试绕过平台风控）`)
   }
   const quota = remainingQuota(state, args.dailyLimit)
   if (quota <= 0) throw new CliError('DAILY_QUOTA_REACHED', '今日采集配额已用完')
@@ -308,7 +235,7 @@ async function main() {
   ensureSession(args.vbcli, searchUrl(args.keyword, cityCode, 1))
 
   const searchPage = searchUrl(args.keyword, cityCode, 1)
-  let stopReason: { code: string; message: string; reason: string | null } | null = null
+  let stopReason: CrawlStopReason | null = null
   let prevCardCount = -1
   let stagnantRounds = 0
   for (let round = 1; round <= args.pages; round += 1) {
@@ -318,7 +245,7 @@ async function main() {
     }
 
     let view: Record<string, unknown> = {}
-    let signal = classifyPageState({ text: '', cardCount: 0 })
+    let signal = viewSignal(view)
     for (let attempt = 0; attempt < 12; attempt += 1) {
       await waitJittered(Math.max(1000, args.throttle / 2))
       view = await callExec(args.vbcli, EXTRACT_JS, searchPage)
@@ -328,45 +255,14 @@ async function main() {
       if (signal.kind === 'ok' && cards.length > prevCardCount) break
     }
 
-    if (signal.kind === 'risk') {
-      stopReason = {
-        code: 'RISK_DETECTED',
-        message: '检测到安全验证或访问频繁提示，已停止；请手动处理',
-        reason: signal.reason
-      }
-      break
-    }
-    if (signal.kind === 'login') {
-      stopReason = {
-        code: 'LOGIN_REQUIRED',
-        message: '当前浏览器未登录 BOSS 直聘，请先在真实 Chrome 登录',
-        reason: signal.reason
-      }
-      break
-    }
-    if (signal.kind === 'empty') {
-      stopReason = {
-        code: 'NO_RESULTS',
-        message: '没有找到相关职位，请检查关键词或城市（城市需使用 BOSS 城市代码）',
-        reason: signal.reason
-      }
+    const stop = stopReasonForSignal(signal)
+    if (stop) {
+      stopReason = stop
       break
     }
 
     const pageJobs = viewJobs(view)
     const cardCount = pageJobs.length
-    if (signal.kind === 'changed' && cardCount === 0) {
-      if (round === 1 || collected.length === 0) {
-        stopReason = {
-          code: 'PAGE_CHANGED',
-          message: '页面未发现岗位卡片，可能已改版或未加载完成',
-          reason: signal.reason
-        }
-        break
-      }
-      log('当前滚动未发现岗位卡片，停止继续滚动')
-      break
-    }
     if (cardCount < prevCardCount - 15) {
       log('检测到页面重新加载，重置滚动计数')
       prevCardCount = -1

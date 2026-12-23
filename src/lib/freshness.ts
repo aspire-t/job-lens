@@ -8,7 +8,7 @@ export type FreshnessFields = {
 
 const NEW_PATTERN = /^(最新|一周内发布|刚刚发布|最新发布)$/
 const RECRUITING_PATTERN = /^(招聘中|超过一周)$/
-const ACTIVE_PATTERN = /(?:刚刚|今日|昨日|本周|本月|\d+日内|半年前)活跃|在线/
+const ACTIVE_LABEL_PATTERN = /(?:^|[\s·|])((?:(?:刚刚|今日|昨日|本周|本月|\d+日内|半年前)活跃|在线))(?:$|[\s·|])/
 
 function splitLines(text: string) {
   return text
@@ -25,16 +25,26 @@ export function parsePublishStatus(text: string): PublishStatus {
 }
 
 export function parseHrActiveLabel(text: string): string | null {
-  const match = text.match(ACTIVE_PATTERN)
-  return match ? match[0].slice(0, 50) : null
+  for (const line of splitLines(text)) {
+    const match = line.match(ACTIVE_LABEL_PATTERN)
+    if (match) return match[1].slice(0, 50)
+  }
+  return null
+}
+
+export function parseFreshnessParts(parts: {
+  statusText?: string | null
+  hrText?: string | null
+}): FreshnessFields {
+  return {
+    publishStatus: parsePublishStatus(parts.statusText ?? ''),
+    postedAt: null,
+    hrActiveLabel: parseHrActiveLabel(parts.hrText ?? '')
+  }
 }
 
 export function parseFreshness(text: string): FreshnessFields {
-  return {
-    publishStatus: parsePublishStatus(text),
-    postedAt: null,
-    hrActiveLabel: parseHrActiveLabel(text)
-  }
+  return parseFreshnessParts({ statusText: text, hrText: text })
 }
 
 export function normalizePublishStatus(value: unknown): PublishStatus {

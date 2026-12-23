@@ -1,4 +1,15 @@
-const RISK_TEXTS = ['安全验证', '验证码', '滑动验证', '访问频繁', '操作过于频繁', '请稍后再试']
+const RISK_TEXTS = [
+  '安全验证', '请输入验证码', '验证码错误', '图形验证码', '滑动验证',
+  '滑块验证', '访问频繁', '操作过于频繁', '请稍后再试'
+]
+
+const DETAIL_STATUS_SELECTORS = [
+  '.job-status', '[class*="job-status"]', '[class*="publish-status"]', '[class*="job-publish"]'
+]
+const DETAIL_HR_SELECTORS = [
+  '.job-boss-info', '.boss-info', '.job-detail-boss',
+  '[class*="boss-info"]', '[class*="recruiter"]', '[class*="job-boss"]'
+]
 
 type VisibleJob = {
   sourceUrl: string
@@ -13,17 +24,28 @@ type VisibleJob = {
   confirmed: true
 }
 
-function parseVisibleFreshness(text: string): Pick<VisibleJob, 'publishStatus' | 'postedAt' | 'hrActiveLabel'> {
-  const lines = text.split(/\r?\n|；/).map((line) => line.trim()).filter(Boolean)
+function parseFreshnessParts(
+  statusText: string,
+  hrText: string
+): Pick<VisibleJob, 'publishStatus' | 'postedAt' | 'hrActiveLabel'> {
+  const split = (value: string) => value.split(/\r?\n|；/).map((line) => line.trim()).filter(Boolean)
+  const statusLines = split(statusText)
   let publishStatus: 'new' | 'recruiting' | 'unknown' = 'unknown'
-  if (lines.some((line) => /^(最新|一周内发布|刚刚发布|最新发布)$/.test(line))) publishStatus = 'new'
-  else if (lines.some((line) => /^(招聘中|超过一周)$/.test(line))) publishStatus = 'recruiting'
-  const active = text.match(/(?:刚刚|今日|昨日|本周|本月|\d+日内|半年前)活跃|在线/)
-  return {
-    publishStatus,
-    postedAt: null,
-    hrActiveLabel: active ? active[0].slice(0, 50) : null
+  if (statusLines.some((line) => /^(最新|一周内发布|刚刚发布|最新发布)$/.test(line))) publishStatus = 'new'
+  else if (statusLines.some((line) => /^(招聘中|超过一周)$/.test(line))) publishStatus = 'recruiting'
+  let hrActiveLabel: string | null = null
+  for (const line of split(hrText)) {
+    const match = line.match(/(?:^|[\s·|])((?:(?:刚刚|今日|昨日|本周|本月|\d+日内|半年前)活跃|在线))(?:$|[\s·|])/)
+    if (match) {
+      hrActiveLabel = match[1].slice(0, 50)
+      break
+    }
   }
+  return { publishStatus, postedAt: null, hrActiveLabel }
+}
+
+function parseVisibleFreshness(text: string) {
+  return parseFreshnessParts(text, text)
 }
 
 function pick(root: ParentNode, selectors: string[]) {
@@ -34,7 +56,12 @@ function pick(root: ParentNode, selectors: string[]) {
   return ''
 }
 
-function normalize(root: ParentNode, sourceUrl: string, description: string): VisibleJob | null {
+function normalize(
+  root: ParentNode,
+  sourceUrl: string,
+  description: string,
+  freshness?: Pick<VisibleJob, 'publishStatus' | 'postedAt' | 'hrActiveLabel'>
+): VisibleJob | null {
   const title = pick(root, [
     'h1', '.job-title', '[class*="job-title"]', '[class*="job-name"]',
     '[class*="title"]'
@@ -60,7 +87,7 @@ function normalize(root: ParentNode, sourceUrl: string, description: string): Vi
     city,
     salary,
     description: description.trim() || title,
-    ...parseVisibleFreshness(sourceText || description),
+    ...(freshness ?? parseVisibleFreshness(sourceText || description)),
     confirmed: true
   }
 }
@@ -70,7 +97,11 @@ function readDetail(): VisibleJob | null {
     '.job-detail', '.job-description', '[class*="job-detail"]',
     '[class*="job-description"]', 'article'
   ]) || (document.body?.innerText ?? '').slice(0, 8000)
-  return normalize(document, location.href, description)
+  const freshness = parseFreshnessParts(
+    pick(document, DETAIL_STATUS_SELECTORS),
+    pick(document, DETAIL_HR_SELECTORS)
+  )
+  return normalize(document, location.href, description, freshness)
 }
 
 function readCards(): { jobs: VisibleJob[]; skipped: number } {

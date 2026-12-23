@@ -18,16 +18,13 @@ import {
   throttle
 } from './lib/boss-crawl/session'
 import {
-  cooldownRemainingMs,
-  createState,
   isProcessed,
-  loadState,
   markProcessed,
   markRisk,
   remainingQuota,
+  resolveCrawlState,
   saveState,
-  statePath,
-  type CrawlState
+  statePath
 } from './lib/boss-crawl/state'
 
 class CliError extends Error {
@@ -154,13 +151,16 @@ async function main() {
   if (args.confirm !== 'true') throw new CliError('CONFIRM_REQUIRED', '请追加 --confirm true 确认由你主动触发采集')
 
   const stateFile = statePath(args.stateDir, args.keyword, args.city)
-  let state: CrawlState = args.resume ? (loadState(stateFile) ?? createState(args.keyword, args.city, args.limit, args.dailyLimit)) : createState(args.keyword, args.city, args.limit, args.dailyLimit)
-  if (state.keyword !== args.keyword || state.city !== args.city) {
-    state = createState(args.keyword, args.city, args.limit, args.dailyLimit)
-  }
-  const cooldown = cooldownRemainingMs(state)
-  if (cooldown > 0) {
-    throw new CliError('COOLDOWN_ACTIVE', `风控冷却中，请约 ${Math.ceil(cooldown / 60000)} 分钟后再试（不要尝试绕过平台风控）`)
+  const { state, cooldownMs } = resolveCrawlState({
+    stateFile,
+    keyword: args.keyword,
+    city: args.city,
+    limit: args.limit,
+    dailyLimit: args.dailyLimit,
+    resume: args.resume
+  })
+  if (cooldownMs > 0) {
+    throw new CliError('COOLDOWN_ACTIVE', `风控冷却中，请约 ${Math.ceil(cooldownMs / 60000)} 分钟后再试（不要尝试绕过平台风控）`)
   }
   const quota = remainingQuota(state, args.dailyLimit)
   if (quota <= 0) throw new CliError('DAILY_QUOTA_REACHED', '今日采集配额已用完，请明日再试或调整 --daily-limit')

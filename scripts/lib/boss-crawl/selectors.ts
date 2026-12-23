@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test'
-import { parseFreshness, type FreshnessFields } from '../../../src/lib/freshness'
+import { parseFreshness, parseFreshnessParts, type FreshnessFields } from '../../../src/lib/freshness'
 import { classifyPageState, hasLoginWallText } from './risk'
 
 export type JobCard = FreshnessFields & {
@@ -22,7 +22,23 @@ export type JobDetail = FreshnessFields & {
 }
 
 type RawJobCard = Omit<JobCard, keyof FreshnessFields>
-type RawJobDetail = Omit<JobDetail, keyof FreshnessFields> & { rawText: string }
+type RawJobDetail = Omit<JobDetail, keyof FreshnessFields>
+
+export const DETAIL_STATUS_SELECTORS = [
+  '.job-status',
+  '[class*="job-status"]',
+  '[class*="publish-status"]',
+  '[class*="job-publish"]'
+]
+
+export const DETAIL_HR_SELECTORS = [
+  '.job-boss-info',
+  '.boss-info',
+  '.job-detail-boss',
+  '[class*="boss-info"]',
+  '[class*="recruiter"]',
+  '[class*="job-boss"]'
+]
 
 export function withFreshness<T extends { rawText: string }>(item: T): T & FreshnessFields {
   return { ...item, ...parseFreshness(item.rawText) }
@@ -101,7 +117,28 @@ export async function extractJobCards(page: Page): Promise<JobCard[]> {
   return cards.map(withFreshness)
 }
 
+export async function readScopedFreshness(page: Page): Promise<FreshnessFields> {
+  const parts = await page.evaluate((input) => {
+    const pick = (selectors: string[]) => {
+      for (const selector of selectors) {
+        const value = (document.querySelector(selector) as HTMLElement | null)?.textContent?.trim()
+        if (value) return value
+      }
+      return ''
+    }
+    return {
+      statusText: pick(input.statusSelectors),
+      hrText: pick(input.hrSelectors)
+    }
+  }, {
+    statusSelectors: DETAIL_STATUS_SELECTORS,
+    hrSelectors: DETAIL_HR_SELECTORS
+  })
+  return parseFreshnessParts(parts)
+}
+
 export async function extractJobDetail(page: Page): Promise<JobDetail> {
+  const freshness = await readScopedFreshness(page)
   const detail = await page.evaluate((): RawJobDetail => {
     const pick = (selectors: string[]) => {
       for (const selector of selectors) {
@@ -124,11 +161,10 @@ export async function extractJobDetail(page: Page): Promise<JobDetail> {
       salary: pick(['.salary', '[class*="salary"]', '[class*="job-salary"]']),
       experience: pick(['.job-experience', '[class*="experience"]']),
       degree: pick(['.job-degree', '[class*="degree"]']),
-      description,
-      rawText: (document.body?.innerText ?? '').slice(0, 2000)
+      description
     }
   })
-  return withFreshness(detail)
+  return { ...detail, ...freshness }
 }
 
 export function isDetailUsable(detail: JobDetail) {

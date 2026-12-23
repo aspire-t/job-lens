@@ -1,7 +1,7 @@
 import { chromium, type Page } from '@playwright/test'
 import { mkdirSync } from 'fs'
 import { resolve } from 'path'
-import { parseFreshness } from '../src/lib/freshness'
+import { readScopedFreshness } from './lib/boss-crawl/selectors'
 
 type Args = {
   url: string
@@ -43,11 +43,6 @@ function text(page: Page, selectors: string[]) {
   }, selectors)
 }
 
-async function readFreshness(page: Page) {
-  const bodyText = await page.evaluate(() => document.body?.innerText ?? '')
-  return parseFreshness(bodyText)
-}
-
 async function extractJob(page: Page) {
   const title = await text(page, ['h1', '.job-title', '[class*="job-title"]', '[class*="job-name"]'])
   const company = await text(page, ['.company-name', '[class*="company-name"]', '[class*="brand-name"]'])
@@ -56,7 +51,7 @@ async function extractJob(page: Page) {
   const experience = await text(page, ['.job-experience', '[class*="experience"]'])
   const degree = await text(page, ['.job-degree', '[class*="degree"]'])
   const description = await text(page, ['.job-detail', '.job-description', '[class*="job-detail"]', '[class*="job-description"]', 'article'])
-  const freshness = await readFreshness(page)
+  const freshness = await readScopedFreshness(page)
   return { title, company, city, salary, experience, degree, description, ...freshness }
 }
 

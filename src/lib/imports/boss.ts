@@ -111,7 +111,7 @@ export async function importBossJobs(userId: string, items: BossJobInput[]): Pro
       const sourceKey = raw.sourceKey
       const existing = await db.job.findUnique({
         where: { userId_source_sourceKey: { userId, source: 'boss-zhipin', sourceKey } },
-        select: { id: true, publishStatus: true, postedAt: true, hrActiveAt: true, hrActiveLabel: true }
+        select: { id: true }
       })
       const salary = parseSalary(raw.salary)
       const match = await matchJob({
@@ -126,7 +126,6 @@ export async function importBossJobs(userId: string, items: BossJobInput[]): Pro
       const incomingPostedAt = normalizeDateString(raw.postedAt)
       const incomingHrActiveAt = normalizeDateString(raw.hrActiveAt)
       const incomingHrActiveLabel = normalizeHrActiveLabel(raw.hrActiveLabel)
-      const existingStatus = existing ? normalizePublishStatus(existing.publishStatus) : 'unknown'
       const baseJobData = {
         title: raw.title,
         company: raw.company,
@@ -146,12 +145,11 @@ export async function importBossJobs(userId: string, items: BossJobInput[]): Pro
         hrActiveAt: incomingHrActiveAt ? new Date(incomingHrActiveAt) : null,
         hrActiveLabel: incomingHrActiveLabel
       }
-      const updateFreshness = {
-        publishStatus: incomingStatus !== 'unknown' ? incomingStatus : existingStatus,
-        postedAt: incomingPostedAt ? new Date(incomingPostedAt) : (existing?.postedAt ?? null),
-        hrActiveAt: incomingHrActiveAt ? new Date(incomingHrActiveAt) : (existing?.hrActiveAt ?? null),
-        hrActiveLabel: incomingHrActiveLabel ?? existing?.hrActiveLabel ?? null
-      }
+      const updateFreshness: Record<string, unknown> = {}
+      if (incomingStatus !== 'unknown') updateFreshness.publishStatus = incomingStatus
+      if (incomingPostedAt) updateFreshness.postedAt = new Date(incomingPostedAt)
+      if (incomingHrActiveAt) updateFreshness.hrActiveAt = new Date(incomingHrActiveAt)
+      if (incomingHrActiveLabel) updateFreshness.hrActiveLabel = incomingHrActiveLabel
       const job = await db.job.upsert({
         where: { userId_source_sourceKey: { userId, source: 'boss-zhipin', sourceKey } },
         update: { ...baseJobData, ...updateFreshness },

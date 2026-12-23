@@ -79,18 +79,47 @@ describe('BOSS 导入服务', () => {
   })
 
   it('重复导入时未知状态不覆盖已知状态', async () => {
-    const existingPostedAt = new Date('2026-12-20T00:00:00.000Z')
     mocks.findUnique.mockResolvedValueOnce({
       id: 'existing',
       publishStatus: 'new',
-      postedAt: existingPostedAt,
+      postedAt: new Date('2026-12-20T00:00:00.000Z'),
       hrActiveAt: null,
       hrActiveLabel: '刚刚活跃'
     })
     await importBossJobs('user-1', [items[0]])
     const update = mocks.jobUpsert.mock.calls[0][0].update
-    expect(update.publishStatus).toBe('new')
-    expect(update.hrActiveLabel).toBe('刚刚活跃')
-    expect(update.postedAt).toEqual(existingPostedAt)
+    expect(update).not.toHaveProperty('publishStatus')
+    expect(update).not.toHaveProperty('hrActiveLabel')
+    expect(update).not.toHaveProperty('postedAt')
+  })
+
+  it('并发导入时不用旧快照覆盖数据库中的已知新鲜度', async () => {
+    let stored = {
+      publishStatus: 'unknown',
+      postedAt: null as Date | null,
+      hrActiveAt: null as Date | null,
+      hrActiveLabel: null as string | null
+    }
+    mocks.findUnique.mockResolvedValueOnce({
+      id: 'existing',
+      ...stored
+    })
+    mocks.matchJob.mockImplementationOnce(async () => {
+      stored = {
+        publishStatus: 'new',
+        postedAt: new Date('2026-12-20T00:00:00.000Z'),
+        hrActiveAt: null,
+        hrActiveLabel: '刚刚活跃'
+      }
+      return { score: 80, reasons: ['匹配'] }
+    })
+    mocks.jobUpsert.mockImplementationOnce(async ({ update }: { update: Record<string, unknown> }) => {
+      stored = { ...stored, ...update } as typeof stored
+      return { id: 'existing' }
+    })
+    await importBossJobs('user-1', [items[0]])
+    expect(stored.publishStatus).toBe('new')
+    expect(stored.hrActiveLabel).toBe('刚刚活跃')
+    expect(stored.postedAt?.toISOString()).toBe('2026-12-20T00:00:00.000Z')
   })
 })
