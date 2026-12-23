@@ -1,4 +1,5 @@
 import type { Job, MatchResult, WatchlistItem } from '@prisma/client'
+import { normalizePublishStatus } from '@/lib/freshness'
 import type { JobView } from '@/types/job'
 
 type JobWithRelations = Job & { matches: MatchResult[]; watchlist: WatchlistItem[] }
@@ -18,6 +19,10 @@ export function serializeJob(job: JobWithRelations): JobView {
     sourceUrl: job.sourceUrl,
     source: job.source as JobView['source'],
     rawHash: job.rawHash,
+    publishStatus: normalizePublishStatus(job.publishStatus),
+    postedAt: job.postedAt?.toISOString() ?? null,
+    hrActiveAt: job.hrActiveAt?.toISOString() ?? null,
+    hrActiveLabel: job.hrActiveLabel ?? null,
     createdAt: job.createdAt.toISOString(),
     updatedAt: job.updatedAt.toISOString(),
     expiresAt: job.expiresAt.toISOString(),

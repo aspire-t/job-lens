@@ -43,6 +43,10 @@ export const bossImportSchema = browserImportSchema.extend({
   sourceUrl: z.string().url('请输入有效的 BOSS 直聘职位链接'),
   experience: z.string().max(50).optional(),
   degree: z.string().max(50).optional(),
+  publishStatus: z.enum(['new', 'recruiting', 'unknown']).optional(),
+  postedAt: z.string().datetime().nullable().optional(),
+  hrActiveAt: z.string().datetime().nullable().optional(),
+  hrActiveLabel: z.string().max(50).nullable().optional(),
   confirmed: z.literal(true, { errorMap: () => ({ message: '请确认你主动触发了本次导入' }) })
 })
 

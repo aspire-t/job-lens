@@ -43,6 +43,26 @@ describe('connectors', () => {
     expect(allowed.jobs[0].title).toBe('前端工程师')
   })
 
+  it('passes visible freshness metadata through BOSS collection', async () => {
+    const result = await bossConnector.collect({
+      sourceUrl: 'https://www.zhipin.com/job_detail/fresh.html',
+      title: '前端工程师',
+      company: '星环科技',
+      city: '上海',
+      salary: '25-40K',
+      description: '负责前端架构与组件建设，熟悉 React 与 TypeScript。',
+      publishStatus: 'new',
+      hrActiveLabel: '刚刚活跃',
+      postedAt: null
+    }, { userId: 'test', enabled: true, bossConsent: true })
+
+    expect(result.jobs[0]).toMatchObject({
+      publishStatus: 'new',
+      hrActiveLabel: '刚刚活跃',
+      postedAt: null
+    })
+  })
+
   it('collects a batch of BOSS jobs with stable source keys', async () => {
     const items = [
       {

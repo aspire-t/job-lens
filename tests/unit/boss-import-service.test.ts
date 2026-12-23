@@ -69,4 +69,28 @@ describe('BOSS 导入服务', () => {
     expect(summary.counts).toEqual({ imported: 1, duplicate: 1, failed: 0 })
     expect(summary.results.map((result: { status: string }) => result.status)).toEqual(['duplicate', 'imported'])
   })
+
+  it('保存新鲜度字段并默认未知', async () => {
+    await importBossJobs('user-1', [{ ...items[0], publishStatus: 'new', hrActiveLabel: '3日内活跃' }])
+    const create = mocks.jobUpsert.mock.calls[0][0].create
+    expect(create.publishStatus).toBe('new')
+    expect(create.postedAt).toBeNull()
+    expect(create.hrActiveLabel).toBe('3日内活跃')
+  })
+
+  it('重复导入时未知状态不覆盖已知状态', async () => {
+    const existingPostedAt = new Date('2026-12-20T00:00:00.000Z')
+    mocks.findUnique.mockResolvedValueOnce({
+      id: 'existing',
+      publishStatus: 'new',
+      postedAt: existingPostedAt,
+      hrActiveAt: null,
+      hrActiveLabel: '刚刚活跃'
+    })
+    await importBossJobs('user-1', [items[0]])
+    const update = mocks.jobUpsert.mock.calls[0][0].update
+    expect(update.publishStatus).toBe('new')
+    expect(update.hrActiveLabel).toBe('刚刚活跃')
+    expect(update.postedAt).toEqual(existingPostedAt)
+  })
 })

@@ -4,6 +4,7 @@ import { hashRaw } from '@/lib/dedupe'
 import { logger } from '@/lib/logger'
 import { matchJob } from '@/lib/matching'
 import { getConnector } from '@/lib/connectors/registry'
+import { normalizeDateString, normalizeHrActiveLabel, normalizePublishStatus } from '@/lib/freshness'
 import { normalizeCity, parseDegree, parseExperience, parseSalary } from '@/lib/normalize'
 import type { PreferenceView } from '@/types/job'
 
@@ -16,6 +17,10 @@ export type BossJobInput = {
   description: string
   experience?: string
   degree?: string
+  publishStatus?: 'new' | 'recruiting' | 'unknown'
+  postedAt?: string | null
+  hrActiveAt?: string | null
+  hrActiveLabel?: string | null
   confirmed: true
 }
 
@@ -106,7 +111,7 @@ export async function importBossJobs(userId: string, items: BossJobInput[]): Pro
       const sourceKey = raw.sourceKey
       const existing = await db.job.findUnique({
         where: { userId_source_sourceKey: { userId, source: 'boss-zhipin', sourceKey } },
-        select: { id: true }
+        select: { id: true, publishStatus: true, postedAt: true, hrActiveAt: true, hrActiveLabel: true }
       })
       const salary = parseSalary(raw.salary)
       const match = await matchJob({
@@ -117,7 +122,12 @@ export async function importBossJobs(userId: string, items: BossJobInput[]): Pro
         description: raw.description
       }, preference)
 
-      const jobData = {
+      const incomingStatus = normalizePublishStatus(raw.publishStatus)
+      const incomingPostedAt = normalizeDateString(raw.postedAt)
+      const incomingHrActiveAt = normalizeDateString(raw.hrActiveAt)
+      const incomingHrActiveLabel = normalizeHrActiveLabel(raw.hrActiveLabel)
+      const existingStatus = existing ? normalizePublishStatus(existing.publishStatus) : 'unknown'
+      const baseJobData = {
         title: raw.title,
         company: raw.company,
         city: normalizeCity(raw.city),
@@ -130,10 +140,22 @@ export async function importBossJobs(userId: string, items: BossJobInput[]): Pro
         rawHash: hashRaw(raw.description),
         expiresAt: getRetentionDate()
       }
+      const createFreshness = {
+        publishStatus: incomingStatus,
+        postedAt: incomingPostedAt ? new Date(incomingPostedAt) : null,
+        hrActiveAt: incomingHrActiveAt ? new Date(incomingHrActiveAt) : null,
+        hrActiveLabel: incomingHrActiveLabel
+      }
+      const updateFreshness = {
+        publishStatus: incomingStatus !== 'unknown' ? incomingStatus : existingStatus,
+        postedAt: incomingPostedAt ? new Date(incomingPostedAt) : (existing?.postedAt ?? null),
+        hrActiveAt: incomingHrActiveAt ? new Date(incomingHrActiveAt) : (existing?.hrActiveAt ?? null),
+        hrActiveLabel: incomingHrActiveLabel ?? existing?.hrActiveLabel ?? null
+      }
       const job = await db.job.upsert({
         where: { userId_source_sourceKey: { userId, source: 'boss-zhipin', sourceKey } },
-        update: jobData,
-        create: { userId, source: 'boss-zhipin', sourceKey, ...jobData }
+        update: { ...baseJobData, ...updateFreshness },
+        create: { userId, source: 'boss-zhipin', sourceKey, ...baseJobData, ...createFreshness }
       })
       await db.matchResult.upsert({
         where: { userId_jobId: { userId, jobId: job.id } },

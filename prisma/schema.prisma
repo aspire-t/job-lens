@@ -41,6 +41,10 @@ model Job {
   description  String
   sourceUrl    String?
   rawHash      String
+  publishStatus String   @default("unknown")
+  postedAt     DateTime?
+  hrActiveAt   DateTime?
+  hrActiveLabel String?
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
   expiresAt    DateTime

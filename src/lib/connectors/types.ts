@@ -10,6 +10,10 @@ export type RawJob = {
   degree?: string
   description: string
   sourceUrl?: string
+  publishStatus?: string
+  postedAt?: string | null
+  hrActiveAt?: string | null
+  hrActiveLabel?: string | null
 }
 
 export type CollectContext = {

@@ -1,3 +1,7 @@
+import type { PublishStatus } from '@/lib/freshness'
+
+export type { PublishStatus } from '@/lib/freshness'
+
 export type SourceType = 'demo' | 'manual' | 'browser-assisted' | 'boss-zhipin' | 'public-api' | 'commercial-scraper'
 
 export type JobView = {
@@ -13,6 +17,10 @@ export type JobView = {
   sourceUrl: string | null
   source: SourceType
   rawHash: string
+  publishStatus: PublishStatus
+  postedAt: string | null
+  hrActiveAt: string | null
+  hrActiveLabel: string | null
   createdAt: string
   updatedAt: string
   expiresAt: string
