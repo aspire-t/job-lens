@@ -7,6 +7,10 @@ export type BossBatchItem = {
   experience: string
   degree: string
   description: string
+  publishStatus?: 'new' | 'recruiting' | 'unknown'
+  postedAt?: string | null
+  hrActiveAt?: string | null
+  hrActiveLabel?: string | null
   confirmed: true
 }
 

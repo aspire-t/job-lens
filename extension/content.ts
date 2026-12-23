@@ -7,7 +7,23 @@ type VisibleJob = {
   city: string
   salary: string
   description: string
+  publishStatus?: 'new' | 'recruiting' | 'unknown'
+  postedAt?: string | null
+  hrActiveLabel?: string | null
   confirmed: true
+}
+
+function parseVisibleFreshness(text: string): Pick<VisibleJob, 'publishStatus' | 'postedAt' | 'hrActiveLabel'> {
+  const lines = text.split(/\r?\n|；/).map((line) => line.trim()).filter(Boolean)
+  let publishStatus: 'new' | 'recruiting' | 'unknown' = 'unknown'
+  if (lines.some((line) => /^(最新|一周内发布|刚刚发布|最新发布)$/.test(line))) publishStatus = 'new'
+  else if (lines.some((line) => /^(招聘中|超过一周)$/.test(line))) publishStatus = 'recruiting'
+  const active = text.match(/(?:刚刚|今日|昨日|本周|本月|\d+日内|半年前)活跃|在线/)
+  return {
+    publishStatus,
+    postedAt: null,
+    hrActiveLabel: active ? active[0].slice(0, 50) : null
+  }
 }
 
 function pick(root: ParentNode, selectors: string[]) {
@@ -34,6 +50,9 @@ function normalize(root: ParentNode, sourceUrl: string, description: string): Vi
   const salary = pick(root, [
     '.salary', '[class*="salary"]', '[class*="job-salary"]'
   ]) || '面议'
+  const sourceText = root instanceof Element
+    ? (root as HTMLElement).innerText ?? root.textContent ?? ''
+    : (root as Document).body?.innerText ?? ''
   return {
     sourceUrl,
     title,
@@ -41,6 +60,7 @@ function normalize(root: ParentNode, sourceUrl: string, description: string): Vi
     city,
     salary,
     description: description.trim() || title,
+    ...parseVisibleFreshness(sourceText || description),
     confirmed: true
   }
 }

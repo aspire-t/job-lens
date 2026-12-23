@@ -1,4 +1,5 @@
 import type { Page } from '@playwright/test'
+import { parseFreshness, type FreshnessFields } from '../../../src/lib/freshness'
 
 const RISK_TEXTS = [
   '安全验证',
@@ -11,7 +12,7 @@ const RISK_TEXTS = [
   '风险验证'
 ]
 
-export type JobCard = {
+export type JobCard = FreshnessFields & {
   href: string
   title: string
   company: string
@@ -20,7 +21,7 @@ export type JobCard = {
   rawText: string
 }
 
-export type JobDetail = {
+export type JobDetail = FreshnessFields & {
   title: string
   company: string
   city: string
@@ -28,6 +29,13 @@ export type JobDetail = {
   experience: string
   degree: string
   description: string
+}
+
+type RawJobCard = Omit<JobCard, keyof FreshnessFields>
+type RawJobDetail = Omit<JobDetail, keyof FreshnessFields> & { rawText: string }
+
+export function withFreshness<T extends { rawText: string }>(item: T): T & FreshnessFields {
+  return { ...item, ...parseFreshness(item.rawText) }
 }
 
 export function hasRiskSignal(text: string) {
@@ -58,7 +66,7 @@ export async function readVisibleText(page: Page) {
 }
 
 export async function extractJobCards(page: Page): Promise<JobCard[]> {
-  return page.evaluate(() => {
+  const cards = await page.evaluate((): RawJobCard[] => {
     const pick = (root: Element, selectors: string[]) => {
       for (const selector of selectors) {
         const value = (root.querySelector(selector) as HTMLElement | null)?.textContent?.trim()
@@ -70,7 +78,7 @@ export async function extractJobCards(page: Page): Promise<JobCard[]> {
       'li[class*="job-card"], div[class*="job-card"], .job-card-wrapper, .job-card-box'
     ))
     const seen = new Set<string>()
-    const result: JobCard[] = []
+    const result: RawJobCard[] = []
     for (const card of cards) {
       const anchor = card.querySelector('a[href*="job_detail"]') as HTMLAnchorElement | null
       if (!anchor?.href || seen.has(anchor.href)) continue
@@ -102,10 +110,11 @@ export async function extractJobCards(page: Page): Promise<JobCard[]> {
     }
     return result
   })
+  return cards.map(withFreshness)
 }
 
 export async function extractJobDetail(page: Page): Promise<JobDetail> {
-  return page.evaluate(() => {
+  const detail = await page.evaluate((): RawJobDetail => {
     const pick = (selectors: string[]) => {
       for (const selector of selectors) {
         const value = (document.querySelector(selector) as HTMLElement | null)?.textContent?.trim()
@@ -127,9 +136,11 @@ export async function extractJobDetail(page: Page): Promise<JobDetail> {
       salary: pick(['.salary', '[class*="salary"]', '[class*="job-salary"]']),
       experience: pick(['.job-experience', '[class*="experience"]']),
       degree: pick(['.job-degree', '[class*="degree"]']),
-      description
+      description,
+      rawText: (document.body?.innerText ?? '').slice(0, 2000)
     }
   })
+  return withFreshness(detail)
 }
 
 export function isDetailUsable(detail: JobDetail) {

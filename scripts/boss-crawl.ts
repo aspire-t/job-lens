@@ -202,6 +202,9 @@ async function main() {
           experience: detail.experience || '未注明',
           degree: detail.degree || '未注明',
           description: detail.description,
+          publishStatus: detail.publishStatus !== 'unknown' ? detail.publishStatus : card.publishStatus,
+          postedAt: detail.postedAt ?? card.postedAt,
+          hrActiveLabel: detail.hrActiveLabel ?? card.hrActiveLabel,
           confirmed: true
         })
         collectedKeys.push(card.href)

@@ -1,4 +1,5 @@
 import { execFileSync } from 'child_process'
+import { parseFreshness } from '../src/lib/freshness'
 import { importBatch, login, type BossBatchItem, type BossBatchResponse } from './lib/boss-crawl/api'
 import { hasRiskSignal } from './lib/boss-crawl/selectors'
 import {
@@ -84,13 +85,15 @@ const EXTRACT_JS = `(() => {
     const salary = /[\\uE000-\\uF8FF]/.test(salaryRaw) ? '面议' : (salaryRaw || '面议');
     jobs.push({
       sourceUrl: cleanUrl,
+      url: location.href,
       title,
       company: company.slice(0, 60),
       city,
       salary,
       experience: exp,
       degree,
-      description: lines.join('；').slice(0, 1000)
+      description: lines.join('；').slice(0, 1000),
+      rawText: lines.join('；').slice(0, 2000)
     });
   }
   const text = document.body?.textContent || '';
@@ -181,6 +184,19 @@ function envelope(data: Record<string, unknown>, extra: Record<string, unknown> 
 }
 
 type VbcliResult = { ok?: boolean; data?: unknown; error?: string; errorCode?: string }
+
+type VbcliRawJob = {
+  sourceUrl: string
+  url?: string
+  title: string
+  company: string
+  city: string
+  salary: string
+  experience: string
+  degree: string
+  description: string
+  rawText?: string
+}
 
 function vbcli(bin: string, args: string[], stdin?: string): VbcliResult {
   try {
@@ -315,7 +331,7 @@ async function main() {
       break
     }
 
-    const pageJobs = (view.jobs ?? []) as BossBatchItem[]
+    const pageJobs = (view.jobs ?? []) as VbcliRawJob[]
     const cardCount = pageJobs.length
     if (cardCount < prevCardCount - 15) {
       log('检测到页面重新加载，重置滚动计数')
@@ -325,7 +341,19 @@ async function main() {
     for (const job of pageJobs) {
       if (collected.length >= effectiveLimit) break
       if (isProcessed(state, job.sourceUrl) || collectedKeys.includes(job.sourceUrl)) continue
-      collected.push({ ...job, confirmed: true })
+      const freshness = parseFreshness(job.rawText ?? job.description)
+      collected.push({
+        sourceUrl: job.sourceUrl,
+        title: job.title,
+        company: job.company,
+        city: job.city,
+        salary: job.salary,
+        experience: job.experience,
+        degree: job.degree,
+        description: job.description,
+        ...freshness,
+        confirmed: true
+      })
       collectedKeys.push(job.sourceUrl)
     }
     state.pageCursor = round

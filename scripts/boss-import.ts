@@ -1,6 +1,7 @@
 import { chromium, type Page } from '@playwright/test'
 import { mkdirSync } from 'fs'
 import { resolve } from 'path'
+import { parseFreshness } from '../src/lib/freshness'
 
 type Args = {
   url: string
@@ -42,6 +43,11 @@ function text(page: Page, selectors: string[]) {
   }, selectors)
 }
 
+async function readFreshness(page: Page) {
+  const bodyText = await page.evaluate(() => document.body?.innerText ?? '')
+  return parseFreshness(bodyText)
+}
+
 async function extractJob(page: Page) {
   const title = await text(page, ['h1', '.job-title', '[class*="job-title"]', '[class*="job-name"]'])
   const company = await text(page, ['.company-name', '[class*="company-name"]', '[class*="brand-name"]'])
@@ -50,7 +56,8 @@ async function extractJob(page: Page) {
   const experience = await text(page, ['.job-experience', '[class*="experience"]'])
   const degree = await text(page, ['.job-degree', '[class*="degree"]'])
   const description = await text(page, ['.job-detail', '.job-description', '[class*="job-detail"]', '[class*="job-description"]', 'article'])
-  return { title, company, city, salary, experience, degree, description }
+  const freshness = await readFreshness(page)
+  return { title, company, city, salary, experience, degree, description, ...freshness }
 }
 
 async function postJson(url: string, body: unknown, cookie?: string) {
@@ -116,6 +123,9 @@ async function main() {
     experience: job.experience || '未注明',
     degree: job.degree || '未注明',
     description: job.description,
+    publishStatus: job.publishStatus,
+    postedAt: job.postedAt,
+    hrActiveLabel: job.hrActiveLabel,
     confirmed: true
   }, cookie)
 

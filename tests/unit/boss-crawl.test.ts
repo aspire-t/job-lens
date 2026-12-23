@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { describe, expect, it } from 'vitest'
-import { hasRiskSignal, isDetailUsable } from '../../scripts/lib/boss-crawl/selectors'
+import { hasRiskSignal, isDetailUsable, withFreshness } from '../../scripts/lib/boss-crawl/selectors'
 import {
   createState,
   isProcessed,
@@ -19,6 +19,20 @@ describe('BOSS 采集器', () => {
     expect(hasRiskSignal('前端工程师 25-40K')).toBe(false)
   })
 
+  it('从可见文本提取新鲜度且不伪造发布日期', () => {
+    const card = withFreshness({
+      href: 'https://www.zhipin.com/job_detail/abc.html',
+      title: '前端工程师',
+      company: '星环科技',
+      city: '上海',
+      salary: '25-40K',
+      rawText: '前端工程师\n25-40K\n最新\n刚刚活跃'
+    })
+    expect(card.publishStatus).toBe('new')
+    expect(card.postedAt).toBeNull()
+    expect(card.hrActiveLabel).toBe('刚刚活跃')
+  })
+
   it('拒绝字段不足的详情', () => {
     expect(isDetailUsable({
       title: '前端工程师',
@@ -27,10 +41,16 @@ describe('BOSS 采集器', () => {
       salary: '25-40K',
       experience: '3-5年',
       degree: '本科',
-      description: '负责前端架构与组件建设，熟悉 React 与 TypeScript。'
+      description: '负责前端架构与组件建设，熟悉 React 与 TypeScript。',
+      publishStatus: 'unknown',
+      postedAt: null,
+      hrActiveLabel: null
     })).toBe(true)
     expect(isDetailUsable({
-      title: '', company: '', city: '', salary: '', experience: '', degree: '', description: '短'
+      title: '', company: '', city: '', salary: '', experience: '', degree: '', description: '短',
+      publishStatus: 'unknown',
+      postedAt: null,
+      hrActiveLabel: null
     })).toBe(false)
   })
 
