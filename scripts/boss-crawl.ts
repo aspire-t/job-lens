@@ -2,10 +2,13 @@ import type { BrowserContext } from '@playwright/test'
 import { login, importBatch, type BossBatchItem } from './lib/boss-crawl/api'
 import { isDetailUsable } from './lib/boss-crawl/selectors'
 import {
+  LoginRequiredError,
   RiskStopError,
   assertNoRisk,
+  gotoLoginPage,
   gotoNextPage,
   gotoSearchPage,
+  isLoggedIn,
   openSession,
   readCards,
   readDetail,
@@ -43,6 +46,7 @@ type Args = {
   invite: string
   stateDir: string
   resume: boolean
+  login: boolean
 }
 
 function parseArgs() {
@@ -90,7 +94,8 @@ function getArgs(): Args {
     email: params.get('email') ?? 'demo@joblens.local',
     invite: params.get('invite') ?? process.env.INVITE_CODE ?? 'JOBLENS-INVITE-2026',
     stateDir: params.get('state-dir') ?? './.boss-crawl',
-    resume: params.get('resume') === 'true'
+    resume: params.get('resume') === 'true',
+    login: params.get('login') === 'true'
   }
 }
 
@@ -117,8 +122,29 @@ function envelope(data: Record<string, unknown>, extra: Record<string, unknown> 
   }
 }
 
+async function runLogin(profile: string) {
+  const context = await openSession(profile)
+  const page = context.pages()[0] ?? await context.newPage()
+  await gotoLoginPage(page)
+  log('请在弹出的浏览器中点击「登录/注册」并扫码登录 BOSS 直聘，登录态将保存在本机 Profile')
+  for (let attempt = 0; attempt < 300; attempt += 1) {
+    await page.waitForTimeout(2000)
+    if (await isLoggedIn(page)) {
+      await context.close()
+      emit(envelope({ login: true, profile }))
+      return
+    }
+  }
+  await context.close()
+  throw new CliError('LOGIN_TIMEOUT', '等待登录超时，请重试 --login true')
+}
+
 async function main() {
   const args = getArgs()
+  if (args.login) {
+    await runLogin(args.profile)
+    return
+  }
   if (!args.keyword) throw new CliError('MISSING_KEYWORD', '请提供 --keyword')
   if (args.confirm !== 'true') throw new CliError('CONFIRM_REQUIRED', '请追加 --confirm true 确认由你主动触发采集')
 
@@ -135,6 +161,7 @@ async function main() {
   const collected: BossBatchItem[] = []
   const collectedKeys: string[] = []
   let riskError: RiskStopError | null = null
+  let loginError: LoginRequiredError | null = null
   let context: BrowserContext | null = null
   const interrupt = () => {
     saveState(stateFile, state)
@@ -190,10 +217,25 @@ async function main() {
     }
   } catch (error) {
     if (error instanceof RiskStopError) riskError = error
+    else if (error instanceof LoginRequiredError) loginError = error
     else throw error
   } finally {
     process.off('SIGINT', interrupt)
     if (context) await context.close()
+  }
+
+  if (loginError) {
+    emit({
+      ...envelope({ keyword: args.keyword, city: args.city, collected: 0 }),
+      ok: false,
+      error: { code: loginError.code, message: loginError.message },
+      hints: {
+        next_actions: ['先运行 npm run crawl:boss -- --login true，在浏览器中登录 BOSS 后重新采集'],
+        operator_actions: ['请在你本机浏览器手动扫码登录 BOSS 直聘，登录态仅保存在本机 Profile，服务端不读取']
+      }
+    })
+    process.exitCode = 1
+    return
   }
 
   if (riskError) {

@@ -1,6 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
 
-const inviteCode = process.env.INVITE_CODE ?? 'JOBLENS-INVITE-2026'
 const testTitle = '测试工程师'
 
 async function countTestJobs(page: Page) {
@@ -18,7 +17,6 @@ async function cleanupTestJobs(page: Page) {
 test.beforeEach(async ({ page }) => {
   await page.goto('/login')
   await page.getByLabel('邮箱').fill('demo@joblens.local')
-  await page.getByLabel('邀请码').fill(inviteCode)
   await page.getByRole('button', { name: '进入工作台' }).click()
   await expect(page).toHaveURL(/\/jobs/)
   await cleanupTestJobs(page)

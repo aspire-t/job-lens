@@ -18,24 +18,39 @@ function pick(root: ParentNode, selectors: string[]) {
   return ''
 }
 
+function normalize(root: ParentNode, sourceUrl: string, description: string): VisibleJob | null {
+  const title = pick(root, [
+    'h1', '.job-title', '[class*="job-title"]', '[class*="job-name"]',
+    '[class*="title"]'
+  ])
+  const company = pick(root, [
+    '.company-name', '[class*="company-name"]', '[class*="brand-name"]',
+    '[class*="company"]'
+  ])
+  if (!title || !company) return null
+  const city = pick(root, [
+    '.job-address', '[class*="job-address"]', '[class*="location"]', '[class*="city"]'
+  ]) || '未注明'
+  const salary = pick(root, [
+    '.salary', '[class*="salary"]', '[class*="job-salary"]'
+  ]) || '面议'
+  return {
+    sourceUrl,
+    title,
+    company,
+    city,
+    salary,
+    description: description.trim() || title,
+    confirmed: true
+  }
+}
+
 function readDetail(): VisibleJob | null {
   const description = pick(document, [
-    '.job-detail',
-    '.job-description',
-    '[class*="job-detail"]',
-    '[class*="job-description"]',
-    'article'
+    '.job-detail', '.job-description', '[class*="job-detail"]',
+    '[class*="job-description"]', 'article'
   ]) || (document.body?.innerText ?? '').slice(0, 8000)
-  const job = {
-    sourceUrl: location.href,
-    title: pick(document, ['h1', '.job-title', '[class*="job-title"]']),
-    company: pick(document, ['.company-name', '[class*="company-name"]']),
-    city: pick(document, ['.job-address', '[class*="job-address"]', '[class*="location"]']),
-    salary: pick(document, ['.salary', '[class*="salary"]']),
-    description,
-    confirmed: true as const
-  }
-  return job.title && job.company && job.description.length >= 20 ? job : null
+  return normalize(document, location.href, description)
 }
 
 function readCards(): { jobs: VisibleJob[]; skipped: number } {
@@ -49,20 +64,13 @@ function readCards(): { jobs: VisibleJob[]; skipped: number } {
     const anchor = card.querySelector('a[href*="job_detail"]') as HTMLAnchorElement | null
     if (!anchor?.href || seen.has(anchor.href)) continue
     seen.add(anchor.href)
-    const description = (card as HTMLElement).innerText?.trim() ?? ''
-    if (description.length < 20) {
+    const text = (card as HTMLElement).innerText?.trim() ?? ''
+    const job = normalize(card, anchor.href, text)
+    if (!job) {
       skipped += 1
       continue
     }
-    jobs.push({
-      sourceUrl: anchor.href,
-      title: pick(card, ['.job-title', '[class*="job-title"]']),
-      company: pick(card, ['.company-name', '[class*="company-name"]']),
-      city: pick(card, ['.job-address', '[class*="job-address"]', '[class*="location"]']),
-      salary: pick(card, ['.salary', '[class*="salary"]']),
-      description,
-      confirmed: true
-    })
+    jobs.push(job)
   }
   return { jobs, skipped }
 }

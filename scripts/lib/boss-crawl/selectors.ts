@@ -34,8 +34,27 @@ export function hasRiskSignal(text: string) {
   return RISK_TEXTS.some((item) => text.includes(item))
 }
 
+const LOGIN_FORM_TEXTS = ['登录/注册', '请先登录', '登录后查看', '扫码登录', '短信登录', '验证码登录', '密码登录', '立即登录', 'BOSS直聘APP扫码']
+
+export function hasLoginWall(text: string) {
+  return LOGIN_FORM_TEXTS.some((item) => text.includes(item))
+}
+
+export function hasLoggedInSignal(text: string) {
+  return /推荐职位|我的简历|求职期望|沟通|消息中心|在线简历/.test(text)
+}
+
 export async function readVisibleText(page: Page) {
-  return page.evaluate(() => document.body?.innerText ?? '')
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    try {
+      return await page.evaluate(() => document.body?.innerText ?? '')
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      if (!/Execution context was destroyed|navigation|Target closed/i.test(message)) throw error
+      await page.waitForTimeout(600)
+    }
+  }
+  return ''
 }
 
 export async function extractJobCards(page: Page): Promise<JobCard[]> {

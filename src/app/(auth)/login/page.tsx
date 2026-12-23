@@ -12,7 +12,6 @@ export default function LoginPage() {
   const router = useRouter()
   const toast = useToast()
   const [email, setEmail] = useState('demo@joblens.local')
-  const [inviteCode, setInviteCode] = useState('')
   const [loading, setLoading] = useState(false)
 
   async function submit(event: React.FormEvent) {
@@ -21,14 +20,14 @@ export default function LoginPage() {
     const response = await fetch('/api/auth/login', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ email, inviteCode })
+      body: JSON.stringify({ email })
     }).catch((error) => {
       console.error('login_request_failed', error)
       return null
     })
     setLoading(false)
     if (!response?.ok) {
-      toast.show('邀请码或邮箱无效，请检查后重试', 'error')
+      toast.show('邮箱无效，请检查后重试', 'error')
       return
     }
     toast.show('已进入岗位情报工作台')
@@ -53,7 +52,7 @@ export default function LoginPage() {
           </p>
           <div className="relative mt-12 flex items-center gap-3 rounded-2xl border border-white/10 bg-base/60 p-4">
             <ShieldCheck className="h-5 w-5 shrink-0 text-emerald-300" aria-hidden />
-            <p className="text-sm leading-6 text-subtle">邀请制访问 · 数据进入个人空间 · 可随时删除</p>
+            <p className="text-sm leading-6 text-subtle">数据进入个人空间 · 可随时删除</p>
           </div>
         </section>
 
@@ -64,16 +63,12 @@ export default function LoginPage() {
             </span>
             <span className="text-base font-semibold text-ink">职览 JobLens</span>
           </div>
-          <h2 className="text-3xl font-bold leading-tight text-ink">使用邀请码进入</h2>
-          <p className="muted-copy mt-3">请输入邮箱与邀请码，开始整理你的岗位情报。</p>
+          <h2 className="text-3xl font-bold leading-tight text-ink">使用邮箱进入</h2>
+          <p className="muted-copy mt-3">输入邮箱即可进入工作台，开始整理你的岗位情报。</p>
           <form onSubmit={submit} className="mt-9 space-y-6">
             <div>
               <label className="label" htmlFor="email">邮箱</label>
               <Input id="email" type="email" value={email} onChange={(event) => setEmail(event.target.value)} required />
-            </div>
-            <div>
-              <label className="label" htmlFor="inviteCode">邀请码</label>
-              <Input id="inviteCode" value={inviteCode} onChange={(event) => setInviteCode(event.target.value)} placeholder="请输入邀请码" required />
             </div>
             <Button type="submit" className="w-full" loading={loading}>进入工作台</Button>
           </form>

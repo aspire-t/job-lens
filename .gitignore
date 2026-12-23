@@ -8,6 +8,9 @@ dist/
 *.tsbuildinfo
 .boss-profile/
 .boss-crawl-profile/
+.boss-crawl-profile-2/
+.boss-chrome-profile/
+.boss-ext-profile/
 .boss-crawl/
 extension/dist/
 data/

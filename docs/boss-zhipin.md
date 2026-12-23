@@ -47,7 +47,33 @@ npm run import:boss -- \
   --confirm true
 ```
 
-### 3.2 关键词搜索批量采集
+### 3.2 关键词搜索批量采集（推荐：vagent-bridge 驱动真实 Chrome）
+
+Playwright 启动的浏览器带自动化特征，BOSS 服务端会触发 `code=37` 安全校验并跳到扫码页，因此 `crawl:boss` 在本机往往不可用。推荐用 `vagent-bridge`（真实 Chrome 扩展 + `vbcli`）驱动你已登录的浏览器，只读取当前可见搜索结果：
+
+前置条件：真实 Chrome 已登录 BOSS 直聘，且 `vagent-bridge` 扩展已连接（`vbcli status` 显示 `ready`）。
+
+```bash
+npm run crawl:boss:vbcli -- --keyword "前端工程师" --city "上海" --pages 2 --confirm true
+```
+
+常用参数：
+
+```bash
+npm run crawl:boss:vbcli -- \
+  --keyword "前端工程师" \
+  --city "上海" \
+  --pages 2 \
+  --limit 30 \
+  --throttle 3000 \
+  --daily-limit 30 \
+  --api "http://127.0.0.1:3000" \
+  --confirm true
+```
+
+`--city` 支持中文城市名（内置常见城市到 BOSS 城市代码的映射，如上海 `101020100`），也可直接传 9 位城市代码。单批上限 30 条，带每日配额、断点续跑（`--resume true`）、风险停止与统一 JSON 信封输出。薪资因 BOSS 字体加密，采集时兜底为「面议」。
+
+### 3.3 关键词搜索批量采集（Playwright 驱动，实验性）
 
 先确认本机浏览器已登录 BOSS，然后执行：
 

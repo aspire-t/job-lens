@@ -2,7 +2,7 @@ import { z } from 'zod'
 
 export const loginSchema = z.object({
   email: z.string().email('请输入有效邮箱'),
-  inviteCode: z.string().min(6, '请输入邀请码')
+  inviteCode: z.string().optional()
 })
 
 export const importSchema = z.object({
@@ -31,11 +31,11 @@ export const watchlistSchema = z.object({
 })
 
 export const browserImportSchema = z.object({
-  title: z.string().min(1),
-  company: z.string().min(1),
-  city: z.string().min(1),
-  salary: z.string().min(1),
-  description: z.string().min(20),
+  title: z.string().min(1, '缺少职位名称'),
+  company: z.string().min(1, '缺少公司名称'),
+  city: z.string().min(1, '缺少城市'),
+  salary: z.string().min(1, '缺少薪资'),
+  description: z.string().min(20, '职位描述至少 20 个字符'),
   sourceUrl: z.string().url().optional().or(z.literal(''))
 })
 

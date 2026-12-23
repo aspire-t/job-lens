@@ -6,8 +6,9 @@ import { logger } from '@/lib/logger'
 import { bossBatchImportSchema } from '@/lib/validation'
 
 function corsHeaders(origin: string | null): Record<string, string> {
-  const expected = config.bossExtensionId ? `chrome-extension://${config.bossExtensionId}` : ''
-  if (!origin || !expected || origin !== expected) return {}
+  if (!origin || !origin.startsWith('chrome-extension://')) return {}
+  // 配置了扩展 ID 时严格校验；未配置（本机使用）时允许任意扩展来源，接口仍需登录鉴权
+  if (config.bossExtensionId && origin !== `chrome-extension://${config.bossExtensionId}`) return {}
   return {
     'Access-Control-Allow-Origin': origin,
     'Access-Control-Allow-Credentials': 'true',

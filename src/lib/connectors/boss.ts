@@ -1,3 +1,4 @@
+import { createHash } from 'crypto'
 import type { CollectResult, SourceConnector } from './types'
 
 export const bossConnector: SourceConnector = {
@@ -22,7 +23,7 @@ export const bossConnector: SourceConnector = {
       }
       const keySource = job.sourceUrl || `${job.title}|${job.company}`
       return {
-        sourceKey: `boss-${Buffer.from(keySource).toString('base64url').slice(0, 32)}`,
+        sourceKey: `boss-${createHash('sha256').update(keySource).digest('base64url').slice(0, 32)}`,
         title: job.title,
         company: job.company,
         city: job.city,
