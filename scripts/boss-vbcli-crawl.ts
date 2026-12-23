@@ -1,5 +1,5 @@
 import { execFileSync } from 'child_process'
-import { importBatch, login, type BossBatchItem } from './lib/boss-crawl/api'
+import { importBatch, login, type BossBatchItem, type BossBatchResponse } from './lib/boss-crawl/api'
 import { hasRiskSignal } from './lib/boss-crawl/selectors'
 import {
   createState,
@@ -60,7 +60,7 @@ const CITY_CODES: Record<string, string> = {
 
 // 在真实 Chrome 页面上下文执行的卡片提取脚本（只读当前可见 DOM）
 const EXTRACT_JS = `(() => {
-  const anchors = Array.from(document.querySelectorAll('a[href*="/job_detail/"]'))
+  const anchors = Array.from(document.querySelectorAll('ul.rec-job-list a[href*="/job_detail/"]'))
     .filter(a => a.href.includes('/job_detail/') && a.href.length > 40);
   const seen = new Set();
   const jobs = [];
@@ -93,13 +93,26 @@ const EXTRACT_JS = `(() => {
       description: lines.join('；').slice(0, 1000)
     });
   }
-  const text = document.body?.innerText || '';
+  const text = document.body?.textContent || '';
   return JSON.stringify({
     jobs,
     hasLogin: /登录\\/注册|请先登录/.test(text),
     hasRisk: /安全验证|验证码|滑动验证|访问频繁|操作过于频繁/.test(text),
     hasEmpty: /没有找到相关职位/.test(text)
   });
+})()`
+
+// 在真实 Chrome 页面上下文执行的滚动脚本：滚到列表容器底部触发懒加载
+const SCROLL_JS = `(() => {
+  const els = Array.from(document.querySelectorAll('*'))
+    .filter(e => e.scrollHeight > e.clientHeight + 100 && e.clientHeight > 400);
+  const scroller = els.sort((a, b) => b.scrollHeight - a.scrollHeight)[0];
+  if (scroller) {
+    scroller.scrollTop = scroller.scrollHeight;
+    scroller.dispatchEvent(new Event('scroll', { bubbles: true }));
+  }
+  window.scrollTo(0, document.documentElement.scrollHeight);
+  return JSON.stringify({ scrolled: !!scroller, cards: document.querySelectorAll('ul.rec-job-list li.job-card-box').length });
 })()`
 
 function parseArgs(): Args {
@@ -129,8 +142,8 @@ function parseArgs(): Args {
   return {
     keyword: params.get('keyword') ?? '',
     city: params.get('city') ?? '全国',
-    pages: clamp(params.get('pages'), 1, 1, 10),
-    limit: clamp(params.get('limit'), 30, 1, 30),
+    pages: clamp(params.get('pages'), 8, 1, 20),
+    limit: clamp(params.get('limit'), 60, 1, 200),
     throttle: clamp(params.get('throttle'), 3000, 500, 30000),
     dailyLimit: clamp(params.get('daily-limit'), 30, 1, 200),
     confirm: params.get('confirm') ?? '',
@@ -170,18 +183,32 @@ function envelope(data: Record<string, unknown>, extra: Record<string, unknown> 
 type VbcliResult = { ok?: boolean; data?: unknown; error?: string; errorCode?: string }
 
 function vbcli(bin: string, args: string[], stdin?: string): VbcliResult {
-  const raw = execFileSync(bin, args, {
-    input: stdin,
-    encoding: 'utf8',
-    timeout: 45000,
-    env: { ...process.env, PATH: `${process.env.HOME}/.local/bin:${process.env.PATH ?? ''}` }
-  })
-  const start = raw.indexOf('{')
-  if (start < 0) return { ok: true, data: raw.trim() }
-  return JSON.parse(raw.slice(start)) as VbcliResult
+  try {
+    const raw = execFileSync(bin, args, {
+      input: stdin,
+      encoding: 'utf8',
+      timeout: 90000,
+      env: { ...process.env, PATH: `${process.env.HOME}/.local/bin:${process.env.PATH ?? ''}` }
+    })
+    const start = raw.indexOf('{')
+    if (start < 0) return { ok: true, data: raw.trim() }
+    return JSON.parse(raw.slice(start)) as VbcliResult
+  } catch (error) {
+    const e = error as { stdout?: string; stderr?: string; status?: number }
+    const raw = `${e.stdout ?? ''}\n${e.stderr ?? ''}`
+    const start = raw.indexOf('{')
+    if (start >= 0) {
+      try {
+        return JSON.parse(raw.slice(start)) as VbcliResult
+      } catch {
+        // fall through
+      }
+    }
+    return { ok: false, errorCode: 'CLI_FAILED', error: `vbcli ${args[0]} 执行失败` }
+  }
 }
 
-function ensureSession(bin: string, url: string) {
+function openSession(bin: string, url: string) {
   const status = vbcli(bin, ['status'])
   if (!status.ok || status.data === undefined) {
     vbcli(bin, ['daemon', '--workspace', 'user'])
@@ -192,9 +219,24 @@ function ensureSession(bin: string, url: string) {
   }
 }
 
-function callExec(bin: string, code: string): Record<string, unknown> {
+function ensureSession(bin: string, url: string) {
+  openSession(bin, url)
+}
+
+async function callExec(bin: string, code: string, rebindUrl?: string): Promise<Record<string, unknown>> {
   const result = vbcli(bin, ['exec', '--stdin'], code)
   if (!result.ok) {
+    if ((result.errorCode === 'workspace_not_bound' || result.errorCode === 'CLI_FAILED') && rebindUrl) {
+      log('浏览器会话已释放，重新打开搜索页并继续')
+      openSession(bin, rebindUrl)
+      await throttle(2000)
+      const retry = vbcli(bin, ['exec', '--stdin'], code)
+      if (retry.ok) {
+        const raw = typeof retry.data === 'string' ? retry.data : JSON.stringify(retry.data)
+        return JSON.parse(raw) as Record<string, unknown>
+      }
+      throw new CliError('SESSION_EXPIRED', retry.error ?? '重新连接浏览器会话失败，请手动确认')
+    }
     if (result.errorCode === 'workspace_not_bound') {
       throw new CliError('SESSION_EXPIRED', '浏览器会话已释放，请重新执行本命令')
     }
@@ -238,30 +280,27 @@ async function main() {
   const collectedKeys: string[] = []
   let cookie = ''
 
-  log(`会话启动：关键词=${args.keyword} 城市=${args.city} 页数=${args.pages} 上限=${effectiveLimit}`)
-  ensureSession(args.vbcli, searchUrl(args.keyword, cityCode, state.pageCursor))
+  log(`会话启动：关键词=${args.keyword} 城市=${args.city} 滚动轮次=${args.pages} 上限=${effectiveLimit}`)
+  ensureSession(args.vbcli, searchUrl(args.keyword, cityCode, 1))
 
+  const searchPage = searchUrl(args.keyword, cityCode, 1)
   let stopReason: { code: string; message: string } | null = null
-  let prevFirstUrl = ''
-  for (let page = state.pageCursor; page <= args.pages; page += 1) {
-    if (page > state.pageCursor) {
-      const nav = vbcli(args.vbcli, ['navigate', searchUrl(args.keyword, cityCode, page)])
-      if (!nav.ok) throw new Error(nav.error ?? `跳转到第 ${page} 页失败`)
+  let prevCardCount = -1
+  let stagnantRounds = 0
+  for (let round = 1; round <= args.pages; round += 1) {
+    if (round > 1) {
+      await callExec(args.vbcli, SCROLL_JS, searchPage)
       await throttle(Math.max(1500, args.throttle))
     }
 
     let view: Record<string, unknown> = {}
     for (let attempt = 0; attempt < 12; attempt += 1) {
       await throttle(Math.max(800, args.throttle / 2))
-      view = callExec(args.vbcli, EXTRACT_JS)
+      view = await callExec(args.vbcli, EXTRACT_JS, searchPage)
       const cards = (view.jobs ?? []) as Array<{ sourceUrl: string }>
-      const firstUrl = cards[0]?.sourceUrl ?? ''
-      const changed = !prevFirstUrl || (firstUrl !== '' && firstUrl !== prevFirstUrl)
       if (view.hasRisk || view.hasLogin || view.hasEmpty) break
-      if (cards.length > 0 && changed) break
+      if (cards.length > prevCardCount) break
     }
-    const first = (view.jobs ?? []) as Array<{ sourceUrl: string }>
-    prevFirstUrl = first[0]?.sourceUrl ?? ''
 
     if (view.hasRisk) {
       stopReason = { code: 'RISK_DETECTED', message: '检测到安全验证或访问频繁提示，已停止；请手动处理' }
@@ -277,16 +316,29 @@ async function main() {
     }
 
     const pageJobs = (view.jobs ?? []) as BossBatchItem[]
+    const cardCount = pageJobs.length
+    if (cardCount < prevCardCount - 15) {
+      log('检测到页面重新加载，重置滚动计数')
+      prevCardCount = -1
+      stagnantRounds = 0
+    }
     for (const job of pageJobs) {
       if (collected.length >= effectiveLimit) break
       if (isProcessed(state, job.sourceUrl) || collectedKeys.includes(job.sourceUrl)) continue
       collected.push({ ...job, confirmed: true })
       collectedKeys.push(job.sourceUrl)
     }
-    state.pageCursor = page
+    state.pageCursor = round
     saveState(stateFile, state)
-    log(`第 ${page} 页：读取 ${pageJobs.length} 条，累计待导入 ${collected.length} 条`)
+    log(`第 ${round} 轮滚动：页面 ${cardCount} 条，累计待导入 ${collected.length} 条`)
     if (collected.length >= effectiveLimit) break
+    if (cardCount <= prevCardCount) stagnantRounds += 1
+    else stagnantRounds = 0
+    prevCardCount = cardCount
+    if (stagnantRounds >= 2) {
+      log('连续两轮无新增卡片，已到达列表底部')
+      break
+    }
   }
 
   if (stopReason || collected.length === 0) {
@@ -300,22 +352,31 @@ async function main() {
     return
   }
 
-  log(`提交 ${collected.length} 条到本机导入接口`)
+  log(`提交 ${collected.length} 条到本机导入接口（每批最多 30 条）`)
   if (!cookie) cookie = await login(args.api, args.email, args.invite)
-  const imported = await importBatch(args.api, cookie, collected)
-  const okKeys: string[] = []
-  imported.results?.forEach((result, index) => {
-    const key = collectedKeys[index]
-    if (result.status === 'error') state.failures.push({ key, reason: result.error ?? '导入失败' })
-    else okKeys.push(key)
-  })
-  markProcessed(state, okKeys, okKeys.length)
-  saveState(stateFile, state)
+  const allResults: NonNullable<BossBatchResponse['results']> = []
+  const allWarnings: string[] = []
+  for (let offset = 0; offset < collected.length; offset += 30) {
+    const batch = collected.slice(offset, offset + 30)
+    const batchKeys = collectedKeys.slice(offset, offset + 30)
+    const imported = await importBatch(args.api, cookie, batch)
+    allResults.push(...(imported.results ?? []))
+    allWarnings.push(...(imported.warnings ?? []))
+    const okKeys: string[] = []
+    imported.results?.forEach((result, index) => {
+      const key = batchKeys[index]
+      if (result.status === 'error') state.failures.push({ key, reason: result.error ?? '导入失败' })
+      else okKeys.push(key)
+    })
+    markProcessed(state, okKeys, okKeys.length)
+    saveState(stateFile, state)
+    if (offset + 30 < collected.length) await throttle(1000)
+  }
 
-  const counts = imported.counts ?? {
-    imported: imported.results?.filter((item) => item.status === 'imported').length ?? 0,
-    duplicate: imported.results?.filter((item) => item.status === 'duplicate').length ?? 0,
-    failed: imported.results?.filter((item) => item.status === 'error').length ?? 0
+  const counts = {
+    imported: allResults.filter((item) => item.status === 'imported').length,
+    duplicate: allResults.filter((item) => item.status === 'duplicate').length,
+    failed: allResults.filter((item) => item.status === 'error').length
   }
   emit(envelope({
     keyword: args.keyword,
@@ -325,10 +386,10 @@ async function main() {
     imported: counts.imported,
     duplicate: counts.duplicate,
     failed: counts.failed,
-    results: imported.results ?? [],
-    warnings: imported.warnings ?? []
+    results: allResults,
+    warnings: allWarnings
   }, {
-    pagination: { page: state.pageCursor, remaining_quota: remainingQuota(state, args.dailyLimit) }
+    pagination: { round: state.pageCursor, remaining_quota: remainingQuota(state, args.dailyLimit) }
   }))
 }
 
