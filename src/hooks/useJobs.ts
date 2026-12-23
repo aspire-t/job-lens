@@ -13,11 +13,14 @@ export type JobFilters = {
   salaryMin: string
   matchMin: string
   watched: boolean
+  publishStatus: string
+  sort: string
 }
 
 const initialFilters: JobFilters = {
   query: '', city: '', company: '', experience: '', degree: '',
-  source: '', salaryMin: '', matchMin: '', watched: false
+  source: '', salaryMin: '', matchMin: '', watched: false,
+  publishStatus: '', sort: 'recent'
 }
 
 export function useJobs() {

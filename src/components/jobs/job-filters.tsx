@@ -74,6 +74,22 @@ export function JobFiltersBar({
           <label className="label" htmlFor="filter-match">最低匹配分</label>
           <Input id="filter-match" type="number" min="0" max="100" value={filters.matchMin} onChange={(event) => onChange({ ...filters, matchMin: event.target.value })} placeholder="如 60" />
         </div>
+        <div>
+          <label className="label" htmlFor="filter-publish-status">发布状态</label>
+          <select id="filter-publish-status" className="field" value={filters.publishStatus} onChange={(event) => onChange({ ...filters, publishStatus: event.target.value })}>
+            <option value="">全部发布状态</option>
+            <option value="new">一周内发布</option>
+            <option value="recruiting">招聘中</option>
+            <option value="unknown">发布时间未知</option>
+          </select>
+        </div>
+        <div>
+          <label className="label" htmlFor="filter-sort">排序</label>
+          <select id="filter-sort" className="field" value={filters.sort} onChange={(event) => onChange({ ...filters, sort: event.target.value })}>
+            <option value="recent">最近发现</option>
+            <option value="freshness">发布新鲜度</option>
+          </select>
+        </div>
       </div>
       <div className="mt-5 flex flex-wrap gap-3">
         <Button variant={filters.watched ? 'primary' : 'secondary'} onClick={() => onChange({ ...filters, watched: !filters.watched })}>

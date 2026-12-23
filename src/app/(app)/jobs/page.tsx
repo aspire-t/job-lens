@@ -85,7 +85,7 @@ export default function JobsPage() {
         filters={filters}
         options={options}
         onChange={setFilters}
-        onReset={() => setFilters({ query: '', city: '', company: '', experience: '', degree: '', source: '', salaryMin: '', matchMin: '', watched: false })}
+        onReset={() => setFilters({ query: '', city: '', company: '', experience: '', degree: '', source: '', salaryMin: '', matchMin: '', watched: false, publishStatus: '', sort: 'recent' })}
       />
 
       {loading ? (

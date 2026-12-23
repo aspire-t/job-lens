@@ -6,6 +6,7 @@ import { SourceBadge } from '@/components/jobs/source-badge'
 import { MatchScore } from '@/components/match/match-score'
 import { getCurrentUser } from '@/lib/auth'
 import { db } from '@/lib/db'
+import { publishStatusLabel } from '@/lib/freshness'
 import { serializeJob } from '@/lib/jobs'
 import { salaryLabel } from '@/lib/normalize'
 
@@ -42,6 +43,9 @@ export default async function JobDetailPage({ params }: { params: { id: string }
               <span className="inline-flex items-center gap-2"><MapPin className="h-4 w-4 text-muted" aria-hidden />{view.city}</span>
               <span className="inline-flex items-center gap-2 text-base font-semibold text-ink"><Wallet className="h-4 w-4 text-brand-cyan" aria-hidden />{salaryLabel(view.salaryMin, view.salaryMax)}</span>
               <span className="inline-flex items-center gap-2"><CalendarClock className="h-4 w-4 text-muted" aria-hidden />缓存至 {new Date(view.expiresAt).toLocaleDateString('zh-CN')}</span>
+              <span className="inline-flex items-center gap-2">发布状态：{publishStatusLabel(view.publishStatus)}{view.postedAt ? ` ${new Date(view.postedAt).toLocaleDateString('zh-CN')}` : ''}</span>
+              <span className="inline-flex items-center gap-2">首次发现：{new Date(view.createdAt).toLocaleString('zh-CN')}</span>
+              <span className="inline-flex items-center gap-2">HR 活跃：{view.hrActiveLabel ?? (view.hrActiveAt ? new Date(view.hrActiveAt).toLocaleDateString('zh-CN') : '未知')}</span>
             </div>
           </div>
           <div className="min-w-[140px] rounded-2xl border border-cyan-300/20 bg-cyan-400/10 px-6 py-5 text-center">

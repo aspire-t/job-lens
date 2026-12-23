@@ -1,5 +1,6 @@
 import Link from 'next/link'
 import { Bookmark, MapPin, Wallet } from 'lucide-react'
+import { FreshnessBadge } from './freshness-badge'
 import { SourceBadge } from './source-badge'
 import { MatchScore } from '@/components/match/match-score'
 import { salaryLabel } from '@/lib/normalize'
@@ -34,6 +35,12 @@ export function JobCard({ job, onWatch, watching }: { job: JobView; onWatch?: (i
         <span className="inline-flex items-center gap-1.5 text-base font-semibold text-ink"><Wallet className="h-4 w-4 text-brand-cyan" aria-hidden />{salaryLabel(job.salaryMin, job.salaryMax)}</span>
         {job.experience && job.experience !== '未注明' && <span>{job.experience}</span>}
         {job.degree && job.degree !== '未注明' && <span>{job.degree}</span>}
+      </div>
+
+      <div className="mt-4 flex flex-wrap items-center gap-2 text-xs text-muted">
+        <FreshnessBadge status={job.publishStatus} />
+        {job.hrActiveLabel && <span>HR {job.hrActiveLabel}</span>}
+        <span>首次发现 {new Date(job.createdAt).toLocaleDateString('zh-CN')}</span>
       </div>
 
       <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-white/10 pt-4">

@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { getCurrentUser } from '@/lib/auth'
 import { db } from '@/lib/db'
+import { sortJobsByFreshness } from '@/lib/freshness'
 import { serializeJob } from '@/lib/jobs'
 
 export async function GET(request: Request) {
@@ -16,6 +17,9 @@ export async function GET(request: Request) {
   const salaryMin = Number(params.get('salaryMin') ?? '0')
   const matchMin = Number(params.get('matchMin') ?? '0')
   const watched = params.get('watched') === 'true'
+  const publishStatusParam = params.get('publishStatus') ?? ''
+  const publishStatus = ['new', 'recruiting', 'unknown'].includes(publishStatusParam) ? publishStatusParam : ''
+  const sort = params.get('sort') ?? 'recent'
 
   const jobs = await db.job.findMany({
     where: {
@@ -33,7 +37,8 @@ export async function GET(request: Request) {
       ...(source ? { source } : {}),
       ...(salaryMin > 0 ? { salaryMin: { gte: salaryMin } } : {}),
       ...(matchMin > 0 ? { matches: { some: { userId: user.id, score: { gte: matchMin } } } } : {}),
-      ...(watched ? { watchlist: { some: { userId: user.id } } } : {})
+      ...(watched ? { watchlist: { some: { userId: user.id } } } : {}),
+      ...(publishStatus ? { publishStatus } : {})
     },
     include: {
       matches: { orderBy: { createdAt: 'desc' }, take: 1 },
@@ -42,5 +47,6 @@ export async function GET(request: Request) {
     orderBy: { createdAt: 'desc' },
     take: 200
   })
-  return NextResponse.json({ jobs: jobs.map(serializeJob) })
+  const views = jobs.map(serializeJob)
+  return NextResponse.json({ jobs: sort === 'freshness' ? sortJobsByFreshness(views) : views })
 }
