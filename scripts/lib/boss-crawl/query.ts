@@ -1,0 +1,165 @@
+// Pure query/filter helpers adapted from eatmoreduck/boss-zhipin-scraper (MIT License);
+// see THIRD_PARTY_NOTICES.md.
+
+export type BossFilterKey =
+  | 'scale'
+  | 'stage'
+  | 'salary'
+  | 'experience'
+  | 'degree'
+  | 'industry'
+
+type BossFilterOption = { label: string; code: string }
+
+export const BOSS_FILTER_OPTIONS: Record<
+  BossFilterKey,
+  ReadonlyArray<BossFilterOption>
+> = {
+  scale: [
+    { label: '0-20人', code: '301' },
+    { label: '20-99人', code: '302' },
+    { label: '100-499人', code: '303' },
+    { label: '500-999人', code: '304' },
+    { label: '1000-9999人', code: '305' },
+    { label: '10000人以上', code: '306' }
+  ],
+  stage: [
+    { label: '未融资', code: '801' },
+    { label: '天使轮', code: '802' },
+    { label: 'A轮', code: '803' },
+    { label: 'B轮', code: '804' },
+    { label: 'C轮', code: '805' },
+    { label: 'D轮及以上', code: '806' },
+    { label: '已上市', code: '807' },
+    { label: '不需要融资', code: '808' }
+  ],
+  salary: [
+    { label: '不限', code: '0' },
+    { label: '3K以下', code: '402' },
+    { label: '3-5K', code: '403' },
+    { label: '5-10K', code: '404' },
+    { label: '10-20K', code: '405' },
+    { label: '20-50K', code: '406' },
+    { label: '50K以上', code: '407' }
+  ],
+  experience: [
+    { label: '不限', code: '0' },
+    { label: '在校生', code: '108' },
+    { label: '应届生', code: '102' },
+    { label: '经验不限', code: '101' },
+    { label: '1年以内', code: '103' },
+    { label: '1-3年', code: '104' },
+    { label: '3-5年', code: '105' },
+    { label: '5-10年', code: '106' },
+    { label: '10年以上', code: '107' }
+  ],
+  degree: [
+    { label: '不限', code: '0' },
+    { label: '初中及以下', code: '209' },
+    { label: '中专/中技', code: '208' },
+    { label: '高中', code: '206' },
+    { label: '大专', code: '202' },
+    { label: '本科', code: '203' },
+    { label: '硕士', code: '204' },
+    { label: '博士', code: '205' }
+  ],
+  industry: [
+    { label: '互联网', code: '1001' },
+    { label: '电子商务', code: '1002' },
+    { label: '金融', code: '1003' },
+    { label: '游戏', code: '1004' },
+    { label: '企业服务', code: '1005' },
+    { label: '教育培训', code: '1006' },
+    { label: '社交网络', code: '1007' },
+    { label: '医疗健康', code: '1008' },
+    { label: '生活服务', code: '1009' },
+    { label: '广告营销', code: '1010' }
+  ]
+}
+
+const BOSS_FILTER_KEYS: readonly BossFilterKey[] = [
+  'scale',
+  'stage',
+  'salary',
+  'experience',
+  'degree',
+  'industry'
+]
+
+export function resolveBossFilter(key: BossFilterKey, raw: string): string {
+  const value = raw.trim()
+  if (!value) return ''
+  const options = BOSS_FILTER_OPTIONS[key]
+  const byLabel = options.find((option) => option.label === value)
+  if (byLabel) return byLabel.code
+  if (options.some((option) => option.code === value)) return value
+  throw new Error(`INVALID_FILTER:${key}:${raw}`)
+}
+
+export function buildBossSearchUrl(input: {
+  keyword: string
+  cityCode: string
+  page: number
+  filters?: Partial<Record<BossFilterKey, string>>
+}): string {
+  const url = new URL('https://www.zhipin.com/web/geek/jobs')
+  url.searchParams.set('query', input.keyword)
+  url.searchParams.set('city', input.cityCode)
+  url.searchParams.set('page', String(input.page))
+  if (input.filters) {
+    for (const key of BOSS_FILTER_KEYS) {
+      const raw = input.filters[key]
+      if (raw === undefined || raw === null) continue
+      const code = resolveBossFilter(key, raw)
+      if (code) url.searchParams.set(key, code)
+    }
+  }
+  return url.toString()
+}
+
+export function parseCompanyFilter(raw?: string | null): string[] {
+  if (!raw) return []
+  const result: string[] = []
+  const seen = new Set<string>()
+  for (const part of raw.split(/[,，、]+/)) {
+    const value = part.trim()
+    if (!value || seen.has(value)) continue
+    seen.add(value)
+    result.push(value)
+  }
+  return result
+}
+
+export function matchesCompanyFilter(
+  company: string,
+  filters: readonly string[]
+): boolean {
+  const needles = filters
+    .map((filter) => filter.trim().toLowerCase())
+    .filter(Boolean)
+  if (needles.length === 0) return true
+  const haystack = company.toLowerCase()
+  return needles.some((needle) => haystack.includes(needle))
+}
+
+export type BossRunSummary = {
+  new: number
+  existing: number
+  failed: number
+  skipped_existing: number
+  filtered_out: number
+}
+
+export function summarizeBossRun(
+  counts: { imported: number; duplicate: number; failed: number },
+  skippedExisting: number,
+  filteredOut: number
+): BossRunSummary {
+  return {
+    new: counts.imported,
+    existing: counts.duplicate,
+    failed: counts.failed,
+    skipped_existing: skippedExisting,
+    filtered_out: filteredOut
+  }
+}

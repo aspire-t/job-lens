@@ -1,0 +1,165 @@
+import { describe, expect, it } from 'vitest'
+import { BOSS_CITY_CODES, resolveBossCityCode } from '../../scripts/lib/boss-crawl/cities'
+import {
+  BOSS_FILTER_OPTIONS,
+  buildBossSearchUrl,
+  matchesCompanyFilter,
+  parseCompanyFilter,
+  resolveBossFilter,
+  summarizeBossRun
+} from '../../scripts/lib/boss-crawl/query'
+
+describe('BOSS 城市码解析', () => {
+  it('包含完整 374 项城市码并包含全国等常用键', () => {
+    expect(Object.keys(BOSS_CITY_CODES)).toHaveLength(374)
+    expect(BOSS_CITY_CODES['全国']).toBe('100010000')
+    expect(BOSS_CITY_CODES['北京']).toBe('101010100')
+  })
+
+  it('按中文城市名解析并 trim 9 位数字代码', () => {
+    expect(resolveBossCityCode('北京')).toBe('101010100')
+    expect(resolveBossCityCode(' 101010100 ')).toBe('101010100')
+    expect(resolveBossCityCode(' 上海 ')).toBe('101020100')
+    expect(resolveBossCityCode('全国')).toBe('100010000')
+  })
+
+  it('未知城市或非法代码返回空字符串', () => {
+    expect(resolveBossCityCode('不存在的城市')).toBe('')
+    expect(resolveBossCityCode('12345')).toBe('')
+    expect(resolveBossCityCode('')).toBe('')
+    expect(resolveBossCityCode('1010101000')).toBe('')
+  })
+})
+
+describe('BOSS 筛选选项与解析', () => {
+  it('按上游映射提供全部筛选选项', () => {
+    expect(Object.keys(BOSS_FILTER_OPTIONS).sort()).toEqual([
+      'degree',
+      'experience',
+      'industry',
+      'salary',
+      'scale',
+      'stage'
+    ])
+    for (const key of ['salary', 'experience', 'degree'] as const) {
+      expect(BOSS_FILTER_OPTIONS[key]).toContainEqual({ label: '不限', code: '0' })
+    }
+    expect(BOSS_FILTER_OPTIONS.scale).toContainEqual({ label: '1000-9999人', code: '305' })
+    expect(BOSS_FILTER_OPTIONS.stage).toContainEqual({ label: 'D轮及以上', code: '806' })
+    expect(BOSS_FILTER_OPTIONS.industry).toContainEqual({ label: '互联网', code: '1001' })
+  })
+
+  it('支持中文标签或数字代码并规范化空白', () => {
+    expect(resolveBossFilter('scale', '1000-9999人')).toBe('305')
+    expect(resolveBossFilter('scale', '305')).toBe('305')
+    expect(resolveBossFilter('scale', ' 305 ')).toBe('305')
+    expect(resolveBossFilter('salary', '不限')).toBe('0')
+    expect(resolveBossFilter('salary', '20-50K')).toBe('406')
+    expect(resolveBossFilter('experience', '3-5年')).toBe('105')
+    expect(resolveBossFilter('degree', '本科')).toBe('203')
+    expect(resolveBossFilter('industry', '互联网')).toBe('1001')
+  })
+
+  it('空串返回空字符串', () => {
+    expect(resolveBossFilter('scale', '')).toBe('')
+    expect(resolveBossFilter('salary', '   ')).toBe('')
+  })
+
+  it('非法标签或不属于该维度的代码抛 INVALID_FILTER 错误', () => {
+    expect(() => resolveBossFilter('scale', '不存在')).toThrow(
+      'INVALID_FILTER:scale:不存在'
+    )
+    expect(() => resolveBossFilter('scale', '406')).toThrow(
+      'INVALID_FILTER:scale:406'
+    )
+    expect(() => resolveBossFilter('salary', '999')).toThrow(
+      'INVALID_FILTER:salary:999'
+    )
+  })
+})
+
+describe('BOSS 搜索 URL 构建', () => {
+  it('固定 /web/geek/jobs 路径并使用合法 query 编码', () => {
+    const url = new URL(
+      buildBossSearchUrl({
+        keyword: 'Java 风控',
+        cityCode: '101020100',
+        page: 1,
+        filters: { salary: '406', scale: '305', stage: '' }
+      })
+    )
+    expect(url.origin).toBe('https://www.zhipin.com')
+    expect(url.pathname).toBe('/web/geek/jobs')
+    expect(url.searchParams.get('query')).toBe('Java 风控')
+    expect(url.searchParams.get('city')).toBe('101020100')
+    expect(url.searchParams.get('page')).toBe('1')
+    expect(url.searchParams.get('salary')).toBe('406')
+    expect(url.searchParams.get('scale')).toBe('305')
+    expect(url.searchParams.has('stage')).toBe(false)
+    expect(url.search).toContain('query=Java+%E9%A3%8E%E6%8E%A7')
+  })
+
+  it('解析筛选标签并在空筛选时省略参数', () => {
+    const url = new URL(
+      buildBossSearchUrl({
+        keyword: '前端',
+        cityCode: '101010100',
+        page: 2,
+        filters: { scale: '1000-9999人', salary: '  ', degree: '不限' }
+      })
+    )
+    expect(url.searchParams.get('scale')).toBe('305')
+    expect(url.searchParams.get('degree')).toBe('0')
+    expect(url.searchParams.has('salary')).toBe(false)
+    expect(url.searchParams.get('page')).toBe('2')
+  })
+
+  it('非法筛选不会被静默发往搜索页', () => {
+    expect(() =>
+      buildBossSearchUrl({
+        keyword: '前端',
+        cityCode: '101010100',
+        page: 1,
+        filters: { scale: '非法规模' }
+      })
+    ).toThrow('INVALID_FILTER:scale:非法规模')
+  })
+})
+
+describe('本地公司过滤', () => {
+  it('支持英文逗号、全角逗号和顿号分割并去重', () => {
+    expect(parseCompanyFilter('字节, 阿里，字节、腾讯')).toEqual(['字节', '阿里', '腾讯'])
+  })
+
+  it('忽略空项并保留大小写', () => {
+    expect(parseCompanyFilter('  , 字节 , ByteDance，,、 字节 ')).toEqual([
+      '字节',
+      'ByteDance'
+    ])
+    expect(parseCompanyFilter('')).toEqual([])
+    expect(parseCompanyFilter('   ')).toEqual([])
+    expect(parseCompanyFilter()).toEqual([])
+    expect(parseCompanyFilter(null)).toEqual([])
+  })
+
+  it('无过滤时全部匹配，否则大小写不敏感子串匹配', () => {
+    expect(matchesCompanyFilter('字节跳动', [])).toBe(true)
+    expect(matchesCompanyFilter('字节跳动', ['字节'])).toBe(true)
+    expect(matchesCompanyFilter('ByteDance', ['bytedance'])).toBe(true)
+    expect(matchesCompanyFilter('ByteDance', ['BYTE'])).toBe(true)
+    expect(matchesCompanyFilter('字节跳动', ['阿里', '腾讯'])).toBe(false)
+    expect(matchesCompanyFilter('字节跳动', parseCompanyFilter('阿里，字节'))).toBe(true)
+  })
+})
+
+describe('BOSS 本轮摘要', () => {
+  it('映射导入、重复、失败、跳过与过滤计数', () => {
+    expect(summarizeBossRun({ imported: 2, duplicate: 1, failed: 0 }, 3, 4)).toEqual({
+      new: 2,
+      existing: 1,
+      failed: 0,
+      skipped_existing: 3,
+      filtered_out: 4
+    })
+  })
+})
