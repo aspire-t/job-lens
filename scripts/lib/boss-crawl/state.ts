@@ -1,5 +1,5 @@
 import { createHash } from 'crypto'
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'fs'
 import { dirname, join, resolve } from 'path'
 
 export type CrawlState = {
@@ -23,9 +23,21 @@ export type GlobalCrawlState = {
 }
 
 export const GLOBAL_STATE_FILE = 'boss-crawl-global.json'
+const MAX_DAILY_QUOTA = 30
+const LEGACY_STATE_FILE = /^boss-crawl-[0-9a-f]{12}\.json$/i
+
+function dateKey(now: Date = new Date()) {
+  return now.toISOString().slice(0, 10)
+}
 
 function today() {
-  return new Date().toISOString().slice(0, 10)
+  return dateKey()
+}
+
+function normalizeCount(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value)
+    ? Math.min(MAX_DAILY_QUOTA, Math.max(0, Math.trunc(value)))
+    : 0
 }
 
 export function statePath(root: string, keyword: string, city: string) {
@@ -56,13 +68,16 @@ export function createState(keyword: string, city: string, limit: number, dailyL
   }
 }
 
-export function loadState(path: string): CrawlState | null {
+export function loadState(path: string, now: Date = new Date()): CrawlState | null {
   if (!existsSync(path)) return null
   try {
     const parsed = JSON.parse(readFileSync(path, 'utf8')) as CrawlState
     if (!Array.isArray(parsed.processedKeys) || !parsed.daily) return null
-    if (parsed.daily.date !== today()) {
-      parsed.daily = { date: today(), count: 0 }
+    const date = dateKey(now)
+    if (parsed.daily.date !== date) {
+      parsed.daily = { date, count: 0 }
+    } else {
+      parsed.daily = { date, count: normalizeCount(parsed.daily.count) }
     }
     parsed.cooldownUntil = parsed.cooldownUntil ?? null
     parsed.lastRisk = parsed.lastRisk ?? null
@@ -72,15 +87,14 @@ export function loadState(path: string): CrawlState | null {
   }
 }
 
-export function loadGlobalState(path: string): GlobalCrawlState | null {
+export function loadGlobalState(path: string, now: Date = new Date()): GlobalCrawlState | null {
   if (!existsSync(path)) return null
   try {
     const parsed = JSON.parse(readFileSync(path, 'utf8')) as Partial<GlobalCrawlState>
-    const count = typeof parsed.daily?.count === 'number' && Number.isFinite(parsed.daily.count)
-      ? Math.max(0, Math.trunc(parsed.daily.count))
-      : 0
-    const date = typeof parsed.daily?.date === 'string' ? parsed.daily.date : today()
-    const daily = date === today() ? { date, count } : { date: today(), count: 0 }
+    const date = dateKey(now)
+    const count = normalizeCount(parsed.daily?.count)
+    const savedDate = typeof parsed.daily?.date === 'string' ? parsed.daily.date : date
+    const daily = savedDate === date ? { date, count } : { date, count: 0 }
     return {
       daily,
       cooldownUntil: typeof parsed.cooldownUntil === 'string' ? parsed.cooldownUntil : null,
@@ -92,11 +106,12 @@ export function loadGlobalState(path: string): GlobalCrawlState | null {
   }
 }
 
-export function saveGlobalState(path: string, state: CrawlState) {
+export function saveGlobalState(path: string, state: CrawlState, now: Date = new Date()) {
   mkdirSync(dirname(resolve(path)), { recursive: true })
-  const daily = state.daily.date === today()
-    ? { date: state.daily.date, count: Math.max(0, Math.trunc(state.daily.count)) }
-    : { date: today(), count: 0 }
+  const date = dateKey(now)
+  const daily = state.daily.date === date
+    ? { date, count: normalizeCount(state.daily.count) }
+    : { date, count: 0 }
   const globalState: GlobalCrawlState = {
     daily,
     cooldownUntil: state.cooldownUntil ?? null,
@@ -108,24 +123,31 @@ export function saveGlobalState(path: string, state: CrawlState) {
   renameSync(tmp, path)
 }
 
-export function saveState(path: string, state: CrawlState) {
+export function saveState(path: string, state: CrawlState, now: Date = new Date()) {
   mkdirSync(dirname(resolve(path)), { recursive: true })
-  state.updatedAt = new Date().toISOString()
+  state.updatedAt = now.toISOString()
   const tmp = `${path}.tmp`
   writeFileSync(tmp, JSON.stringify(state, null, 2), 'utf8')
   renameSync(tmp, path)
-  saveGlobalState(globalFileFor(path), state)
+  saveGlobalState(globalFileFor(path), state, now)
 }
 
 export function isProcessed(state: CrawlState, key: string) {
   return state.processedKeys.includes(key)
 }
 
-export function markProcessed(state: CrawlState, keys: string[], count: number) {
+export function markProcessed(state: CrawlState, keys: string[]) {
   keys.forEach((key) => {
     if (!state.processedKeys.includes(key)) state.processedKeys.push(key)
   })
-  state.daily.count += count
+}
+
+export function chargeDailyUsage(state: CrawlState, count: number, now: Date = new Date()) {
+  const delta = Number.isFinite(count) ? Math.max(0, Math.trunc(count)) : 0
+  if (delta <= 0) return
+  const date = dateKey(now)
+  const current = state.daily.date === date ? normalizeCount(state.daily.count) : 0
+  state.daily = { date, count: Math.min(MAX_DAILY_QUOTA, current + delta) }
 }
 
 export function remainingQuota(state: CrawlState, dailyLimit: number) {
@@ -150,6 +172,80 @@ export function cooldownRemainingMs(state: CrawlState, now: Date = new Date()) {
   return Math.max(0, until - now.getTime())
 }
 
+function legacyStateFiles(stateDir: string, extraStateFile?: string): string[] {
+  const files = new Set<string>()
+  const globalPath = resolve(join(stateDir, GLOBAL_STATE_FILE))
+  try {
+    for (const name of readdirSync(stateDir)) {
+      if (!LEGACY_STATE_FILE.test(name)) continue
+      const full = resolve(join(stateDir, name))
+      if (full !== globalPath) files.add(full)
+    }
+  } catch {
+    // state directory may not exist yet
+  }
+  if (extraStateFile) {
+    const full = resolve(extraStateFile)
+    if (full !== globalPath && existsSync(full)) files.add(full)
+  }
+  return [...files]
+}
+
+function aggregateLegacyStates(input: {
+  stateDir: string
+  extraStateFile?: string
+  now: Date
+}): GlobalCrawlState | null {
+  const date = dateKey(input.now)
+  let found = false
+  let count = 0
+  let cooldownUntil: string | null = null
+  let cooldownMs = Number.NEGATIVE_INFINITY
+  let lastRisk: CrawlState['lastRisk'] = null
+  let lastRiskMs = Number.NEGATIVE_INFINITY
+  for (const file of legacyStateFiles(input.stateDir, input.extraStateFile)) {
+    let legacy: Partial<CrawlState>
+    try {
+      const parsed = JSON.parse(readFileSync(file, 'utf8')) as unknown
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) continue
+      legacy = parsed as Partial<CrawlState>
+    } catch {
+      continue
+    }
+    found = true
+    if (legacy.daily && typeof legacy.daily === 'object') {
+      const dailyDate = typeof legacy.daily.date === 'string' ? legacy.daily.date : ''
+      if (dailyDate === date) count += normalizeCount(legacy.daily.count)
+    }
+    if (typeof legacy.cooldownUntil === 'string' && legacy.cooldownUntil) {
+      const ms = Date.parse(legacy.cooldownUntil)
+      if (!Number.isNaN(ms) && ms > cooldownMs) {
+        cooldownMs = ms
+        cooldownUntil = legacy.cooldownUntil
+      }
+    }
+    if (legacy.lastRisk && typeof legacy.lastRisk === 'object' && typeof legacy.lastRisk.at === 'string') {
+      const risk = legacy.lastRisk
+      const ms = Date.parse(risk.at)
+      if (!Number.isNaN(ms)) {
+        if (ms > lastRiskMs) {
+          lastRiskMs = ms
+          lastRisk = risk
+        }
+      } else if (!lastRisk) {
+        lastRisk = risk
+      }
+    }
+  }
+  if (!found) return null
+  return {
+    daily: { date, count: Math.min(MAX_DAILY_QUOTA, count) },
+    cooldownUntil,
+    lastRisk,
+    updatedAt: new Date().toISOString()
+  }
+}
+
 export function resolveCrawlState(input: {
   stateFile: string
   keyword: string
@@ -160,8 +256,16 @@ export function resolveCrawlState(input: {
   now?: Date
 }): { state: CrawlState; cooldownMs: number } {
   const now = input.now ?? new Date()
-  const saved = loadState(input.stateFile)
-  const global = loadGlobalState(globalFileFor(input.stateFile))
+  const date = dateKey(now)
+  const saved = loadState(input.stateFile, now)
+  const global = loadGlobalState(globalFileFor(input.stateFile), now)
+  const legacy = global
+    ? null
+    : aggregateLegacyStates({
+        stateDir: dirname(resolve(input.stateFile)),
+        extraStateFile: input.stateFile,
+        now
+      })
   const sameQuery = saved && saved.keyword === input.keyword && saved.city === input.city
   let state: CrawlState
   if (input.resume && sameQuery) {
@@ -169,12 +273,11 @@ export function resolveCrawlState(input: {
   } else {
     state = createState(input.keyword, input.city, input.limit, input.dailyLimit)
   }
-  const dailySource = global?.daily ?? saved?.daily ?? state.daily
-  state.daily = dailySource.date === today()
-    ? { date: today(), count: Math.max(0, Math.trunc(dailySource.count)) }
-    : { date: today(), count: 0 }
-  state.daily.date = today()
-  const riskSource = global ?? saved
+  const dailySource = global?.daily ?? legacy?.daily ?? saved?.daily ?? state.daily
+  state.daily = dailySource.date === date
+    ? { date, count: normalizeCount(dailySource.count) }
+    : { date, count: 0 }
+  const riskSource = global ?? legacy ?? saved
   state.cooldownUntil = riskSource?.cooldownUntil ?? null
   state.lastRisk = riskSource?.lastRisk ?? null
   return { state, cooldownMs: cooldownRemainingMs(state, now) }

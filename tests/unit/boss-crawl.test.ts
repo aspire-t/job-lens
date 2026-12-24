@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { describe, expect, it } from 'vitest'
@@ -44,8 +44,10 @@ function fakeDocument(map: Record<string, FakeElement[]>) {
   }
 }
 import {
+  chargeDailyUsage,
   cooldownRemainingMs,
   createState,
+  globalStatePath,
   isProcessed,
   loadState,
   markProcessed,
@@ -393,14 +395,34 @@ describe('BOSS 采集器', () => {
     try {
       const path = statePath(dir, '前端工程师', '上海')
       const state = createState('前端工程师', '上海', 10, 30)
-      markProcessed(state, ['a', 'b'], 2)
+      chargeDailyUsage(state, 2)
+      markProcessed(state, ['a', 'b'])
       saveState(path, state)
 
       const loaded = loadState(path)
       expect(loaded).not.toBeNull()
       expect(loaded?.processedKeys).toEqual(['a', 'b'])
       expect(isProcessed(loaded!, 'a')).toBe(true)
+      expect(loaded?.daily.count).toBe(2)
       expect(remainingQuota(loaded!, 30)).toBe(28)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('markProcessed 只记录已处理键，不重复累加每日配额', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'joblens-crawl-processed-'))
+    try {
+      const path = statePath(dir, '前端工程师', '上海')
+      const state = createState('前端工程师', '上海', 10, 30)
+      chargeDailyUsage(state, 2)
+      markProcessed(state, ['a', 'b'])
+      expect(state.daily.count).toBe(2)
+      markProcessed(state, ['b', 'c'])
+      expect(state.daily.count).toBe(2)
+      expect(state.processedKeys).toEqual(['a', 'b', 'c'])
+      saveState(path, state)
+      expect(loadState(path)?.daily.count).toBe(2)
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
@@ -411,7 +433,8 @@ describe('BOSS 采集器', () => {
     try {
       const path = statePath(dir, '前端工程师', '上海')
       const state = createState('前端工程师', '上海', 10, 30)
-      markProcessed(state, ['a', 'b', 'c', 'd', 'e'], 5)
+      chargeDailyUsage(state, 5)
+      markProcessed(state, ['a', 'b', 'c', 'd', 'e'])
       saveState(path, state)
 
       const restarted = resolveCrawlState({
@@ -445,15 +468,16 @@ describe('BOSS 采集器', () => {
   it('切换关键词或城市仍共享当日配额与全局风控冷却，但进度独立', () => {
     const dir = mkdtempSync(join(tmpdir(), 'joblens-crawl-global-'))
     try {
-      const now = new Date('2026-12-24T10:00:00.000Z')
+      const now = new Date()
       const firstPath = statePath(dir, '前端工程师', '上海')
       const secondPath = statePath(dir, '后端工程师', '北京')
       expect(secondPath).not.toBe(firstPath)
 
       const first = createState('前端工程师', '上海', 10, 30)
-      markProcessed(first, ['a', 'b', 'c', 'd'], 4)
+      chargeDailyUsage(first, 4, now)
+      markProcessed(first, ['a', 'b', 'c', 'd'])
       markRisk(first, 'RISK_DETECTED', '检测到安全验证', now)
-      saveState(firstPath, first)
+      saveState(firstPath, first, now)
 
       const other = resolveCrawlState({
         stateFile: secondPath,
@@ -465,7 +489,7 @@ describe('BOSS 采集器', () => {
         now: new Date(now.getTime() + 60_000)
       })
       expect(other.cooldownMs).toBeGreaterThan(0)
-      expect(other.state.cooldownUntil).toBe('2026-12-24T10:30:00.000Z')
+      expect(other.state.cooldownUntil).toBe(new Date(now.getTime() + 30 * 60 * 1000).toISOString())
       expect(other.state.daily.count).toBe(4)
       expect(remainingQuota(other.state, 30)).toBe(26)
       expect(other.state.processedKeys).toEqual([])
@@ -476,25 +500,153 @@ describe('BOSS 采集器', () => {
     }
   })
 
-  it('跨日期后全局每日配额自动归零', () => {
+  it('跨日期后全局每日配额自动归零（直接落盘昨日全局账本）', () => {
     const dir = mkdtempSync(join(tmpdir(), 'joblens-crawl-rollover-'))
     try {
-      const path = statePath(dir, '前端工程师', '上海')
-      const state = createState('前端工程师', '上海', 10, 30)
-      state.daily = { date: '2020-01-01', count: 9 }
-      saveState(path, state)
+      const globalPath = globalStatePath(dir)
+      writeFileSync(globalPath, JSON.stringify({
+        daily: { date: '2026-12-23', count: 9 },
+        cooldownUntil: null,
+        lastRisk: null,
+        updatedAt: '2026-12-23T10:00:00.000Z'
+      }, null, 2), 'utf8')
 
+      const path = statePath(dir, '前端工程师', '上海')
       const resolved = resolveCrawlState({
         stateFile: path,
         keyword: '前端工程师',
         city: '上海',
         limit: 10,
         dailyLimit: 30,
-        resume: false
+        resume: false,
+        now: new Date('2026-12-24T10:00:00.000Z')
       })
-      expect(resolved.state.daily.count).toBe(0)
+      expect(resolved.state.daily).toEqual({ date: '2026-12-24', count: 0 })
       expect(remainingQuota(resolved.state, 30)).toBe(30)
-      expect(resolved.state.daily.date).not.toBe('2020-01-01')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('无全局账本时从旧版查询状态迁移当日用量与风控冷却到其他查询', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'joblens-crawl-legacy-migrate-'))
+    try {
+      const now = new Date('2026-12-24T10:00:00.000Z')
+      const today = '2026-12-24'
+      const legacyPath = statePath(dir, '前端工程师', '上海')
+      const legacy = createState('前端工程师', '上海', 10, 30)
+      legacy.daily = { date: today, count: 29 }
+      markRisk(legacy, 'RISK_DETECTED', '检测到安全验证', now)
+      writeFileSync(legacyPath, JSON.stringify(legacy, null, 2), 'utf8')
+
+      const pathB = statePath(dir, '后端工程师', '北京')
+      const resolved = resolveCrawlState({
+        stateFile: pathB,
+        keyword: '后端工程师',
+        city: '北京',
+        limit: 10,
+        dailyLimit: 30,
+        resume: false,
+        now: new Date(now.getTime() + 60_000)
+      })
+      expect(resolved.cooldownMs).toBeGreaterThan(0)
+      expect(resolved.state.daily).toEqual({ date: today, count: 29 })
+      expect(remainingQuota(resolved.state, 30)).toBe(1)
+      expect(resolved.state.cooldownUntil).toBe(new Date(now.getTime() + 30 * 60 * 1000).toISOString())
+      expect(resolved.state.lastRisk?.code).toBe('RISK_DETECTED')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('旧版多文件按当日累加并保留最强冷却与最新风险，忽略其他日期、损坏与非状态文件', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'joblens-crawl-legacy-multi-'))
+    try {
+      const now = new Date('2026-12-24T12:00:00.000Z')
+      const today = '2026-12-24'
+      const legacyA = createState('前端工程师', '上海', 10, 30)
+      legacyA.daily = { date: today, count: 8 }
+      legacyA.cooldownUntil = '2026-12-24T12:05:00.000Z'
+      legacyA.lastRisk = { code: 'RISK_A', message: '较早风险', at: '2026-12-24T11:00:00.000Z' }
+      writeFileSync(statePath(dir, '前端工程师', '上海'), JSON.stringify(legacyA), 'utf8')
+
+      const legacyB = createState('后端工程师', '北京', 10, 30)
+      legacyB.daily = { date: today, count: 7 }
+      legacyB.cooldownUntil = '2026-12-24T13:00:00.000Z'
+      legacyB.lastRisk = { code: 'RISK_B', message: '较新风险', at: '2026-12-24T11:30:00.000Z' }
+      writeFileSync(statePath(dir, '后端工程师', '北京'), JSON.stringify(legacyB), 'utf8')
+
+      const oldDay = createState('测试工程师', '深圳', 10, 30)
+      oldDay.daily = { date: '2026-12-23', count: 20 }
+      oldDay.cooldownUntil = '2026-12-24T12:10:00.000Z'
+      writeFileSync(statePath(dir, '测试工程师', '深圳'), JSON.stringify(oldDay), 'utf8')
+
+      writeFileSync(join(dir, 'boss-crawl-aaaaaaaaaaaa.json'), '{broken json', 'utf8')
+      writeFileSync(join(dir, 'boss-crawl-notes.json'), JSON.stringify({ daily: { date: today, count: 99 } }), 'utf8')
+
+      const pathC = statePath(dir, '产品经理', '杭州')
+      const resolved = resolveCrawlState({
+        stateFile: pathC,
+        keyword: '产品经理',
+        city: '杭州',
+        limit: 10,
+        dailyLimit: 30,
+        resume: false,
+        now
+      })
+      expect(resolved.state.daily).toEqual({ date: today, count: 15 })
+      expect(remainingQuota(resolved.state, 30)).toBe(15)
+      expect(resolved.state.cooldownUntil).toBe('2026-12-24T13:00:00.000Z')
+      expect(resolved.state.lastRisk).toMatchObject({ code: 'RISK_B', message: '较新风险' })
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('全局账本存在时权威覆盖旧版查询文件', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'joblens-crawl-global-authoritative-'))
+    try {
+      const now = new Date('2026-12-24T10:00:00.000Z')
+      const today = '2026-12-24'
+      const legacy = createState('前端工程师', '上海', 10, 30)
+      legacy.daily = { date: today, count: 29 }
+      markRisk(legacy, 'RISK_DETECTED', '旧版风险', now)
+      writeFileSync(statePath(dir, '前端工程师', '上海'), JSON.stringify(legacy), 'utf8')
+      writeFileSync(globalStatePath(dir), JSON.stringify({
+        daily: { date: today, count: 2 },
+        cooldownUntil: null,
+        lastRisk: null,
+        updatedAt: now.toISOString()
+      }), 'utf8')
+
+      const pathB = statePath(dir, '后端工程师', '北京')
+      const resolved = resolveCrawlState({
+        stateFile: pathB,
+        keyword: '后端工程师',
+        city: '北京',
+        limit: 10,
+        dailyLimit: 30,
+        resume: false,
+        now: new Date(now.getTime() + 60_000)
+      })
+      expect(resolved.cooldownMs).toBe(0)
+      expect(resolved.state.cooldownUntil).toBeNull()
+      expect(resolved.state.lastRisk).toBeNull()
+      expect(resolved.state.daily).toEqual({ date: today, count: 2 })
+      expect(remainingQuota(resolved.state, 30)).toBe(28)
+
+      saveState(pathB, resolved.state, now)
+      const again = resolveCrawlState({
+        stateFile: pathB,
+        keyword: '后端工程师',
+        city: '北京',
+        limit: 10,
+        dailyLimit: 30,
+        resume: false,
+        now
+      })
+      expect(again.state.daily.count).toBe(2)
+      expect(again.cooldownMs).toBe(0)
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }

@@ -25,6 +25,7 @@ import {
   type BossCliFilters
 } from './lib/boss-crawl/query'
 import {
+  chargeDailyUsage,
   isProcessed,
   markProcessed,
   markRisk,
@@ -254,11 +255,12 @@ async function main() {
       companyFilters,
       isProcessed: (key) => isProcessed(state, key),
       collectedKeys,
-      remaining: effectiveLimit - collected.length
+      remaining: Math.min(effectiveLimit - collected.length, remainingQuota(state, dailyLimit))
     })
     filteredOut += selection.filteredOut
     skippedExisting += selection.skippedExisting
     for (const job of selection.selected) {
+      if (remainingQuota(state, dailyLimit) <= 0) break
       const freshness = parseFreshness(job.rawText ?? job.description)
       const detail = job as VbcliRawJob & Pick<BossBatchItem, 'skills' | 'benefits' | 'recruiterName' | 'recruiterTitle'>
       collected.push({
@@ -278,6 +280,8 @@ async function main() {
         confirmed: true
       })
       collectedKeys.push(job.sourceUrl)
+      chargeDailyUsage(state, 1)
+      saveState(stateFile, state)
     }
     state.pageCursor = round
     saveState(stateFile, state)
@@ -358,7 +362,7 @@ async function main() {
       if (result.status === 'error') state.failures.push({ key, reason: result.error ?? '导入失败' })
       else okKeys.push(key)
     })
-    markProcessed(state, okKeys, okKeys.length)
+    markProcessed(state, okKeys)
     saveState(stateFile, state)
     if (offset + 30 < collected.length) await waitJittered(1000)
   }

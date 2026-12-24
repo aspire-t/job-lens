@@ -23,6 +23,140 @@ export type CrawlStopReason = {
 export const EXTRACT_JS = `(() => {
   const anchors = Array.from(document.querySelectorAll('ul.rec-job-list a[href*="/job_detail/"]'))
     .filter(a => a.href.includes('/job_detail/') && a.href.length > 40);
+  const getComputed = (node) => {
+    try {
+      if (typeof getComputedStyle === 'function') return getComputedStyle(node) || null;
+    } catch (e) {}
+    try {
+      const view = node && node.ownerDocument && node.ownerDocument.defaultView;
+      if (view && typeof view.getComputedStyle === 'function') return view.getComputedStyle(node) || null;
+    } catch (e) {}
+    return null;
+  };
+  const isZeroOpacity = (value) => {
+    if (value === null || value === undefined || value === '') return false;
+    const parsed = Number(String(value).trim());
+    return Number.isFinite(parsed) && parsed <= 0;
+  };
+  const isElementHidden = (el) => {
+    if (!el) return true;
+    try {
+      if (el.hidden === true) return true;
+      if (typeof el.getAttribute === 'function') {
+        if (el.getAttribute('hidden') !== null) return true;
+        const aria = el.getAttribute('aria-hidden');
+        if (aria !== null && String(aria).trim().toLowerCase() === 'true') return true;
+      }
+    } catch (e) {}
+    const style = el.style;
+    if (style) {
+      if (String(style.display || '').trim().toLowerCase() === 'none') return true;
+      const visibility = String(style.visibility || '').trim().toLowerCase();
+      if (visibility === 'hidden' || visibility === 'collapse') return true;
+      if (isZeroOpacity(style.opacity)) return true;
+    }
+    const computed = getComputed(el);
+    if (computed) {
+      if (String(computed.display || '').trim().toLowerCase() === 'none') return true;
+      const visibility = String(computed.visibility || '').trim().toLowerCase();
+      if (visibility === 'hidden' || visibility === 'collapse') return true;
+      if (isZeroOpacity(computed.opacity)) return true;
+    }
+    return false;
+  };
+  const parentOf = (el) => {
+    if (!el) return null;
+    if (el.parentElement) return el.parentElement;
+    const parentNode = el.parentNode;
+    return parentNode && parentNode.nodeType === 1 ? parentNode : null;
+  };
+  const isVisible = (el) => {
+    if (!el) return false;
+    const visited = new Set();
+    let current = el;
+    while (current && !visited.has(current)) {
+      visited.add(current);
+      if (isElementHidden(current)) return false;
+      current = parentOf(current);
+    }
+    return true;
+  };
+  const BLOCK_TAGS = new Set([
+    'ADDRESS', 'ARTICLE', 'ASIDE', 'BLOCKQUOTE', 'DIV', 'DL', 'DT', 'DD', 'FIELDSET',
+    'FIGCAPTION', 'FIGURE', 'FOOTER', 'FORM', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6',
+    'HEADER', 'HR', 'LI', 'MAIN', 'NAV', 'OL', 'P', 'PRE', 'SECTION', 'TABLE', 'TR',
+    'TD', 'TH', 'UL'
+  ]);
+  const isRealNode = (el) => Boolean(el && el.nodeType === 1 && typeof el.childNodes !== 'undefined');
+  const collectVisibleText = (node, parts) => {
+    if (!node) return;
+    if (node.nodeType === 3) {
+      const value = node.nodeValue || '';
+      if (value) parts.push(value);
+      return;
+    }
+    if (node.nodeType !== 1) return;
+    if (!isVisible(node)) return;
+    const tag = String(node.tagName || '').toUpperCase();
+    if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'NOSCRIPT' || tag === 'TEMPLATE') return;
+    if (tag === 'BR') {
+      parts.push('\\n');
+      return;
+    }
+    const computed = getComputed(node);
+    const display = (computed && computed.display) || '';
+    const isBlock = BLOCK_TAGS.has(tag) ||
+      /^(block|flex|grid|list-item|table|table-row|table-cell|flow-root)$/.test(display);
+    if (isBlock) parts.push('\\n');
+    const children = node.childNodes;
+    if (children) {
+      for (let index = 0; index < children.length; index += 1) {
+        collectVisibleText(children[index], parts);
+      }
+    }
+    if (isBlock) parts.push('\\n');
+  };
+  const visibleNodeText = (node) => {
+    if (!node || !isVisible(node)) return '';
+    if (isRealNode(node)) {
+      const parts = [];
+      collectVisibleText(node, parts);
+      return parts.join('')
+        .replace(/\\u00a0/g, ' ')
+        .replace(/[ \\t]+\\n/g, '\\n')
+        .replace(/\\n[ \\t]+/g, '\\n')
+        .replace(/\\n{3,}/g, '\\n\\n')
+        .trim();
+    }
+    const raw = typeof node.innerText === 'string' ? node.innerText : '';
+    return raw.replace(/\\u00a0/g, ' ').trim();
+  };
+  const queryNodes = (root, selector) => {
+    if (!root) return [];
+    try {
+      if (typeof root.querySelectorAll === 'function') {
+        return Array.from(root.querySelectorAll(selector) || []);
+      }
+    } catch (e) {}
+    try {
+      if (typeof root.querySelector === 'function') {
+        const found = root.querySelector(selector);
+        if (found) return [found];
+      }
+    } catch (e) {}
+    return [];
+  };
+  const COMPANY_SELECTORS = [
+    '.company-name',
+    '[class*="company-name"]',
+    '[class*="companyName"]',
+    '[class*="brand-name"]',
+    '[class*="brandName"]'
+  ];
+  const INDUSTRY_LIKE = /^(?:互联网|电子商务|金融|游戏|企业服务|教育培训|社交网络|医疗健康|生活服务|广告营销|软件开发|计算机软件|IT服务|信息技术|人工智能|大数据|云计算|信息安全|文化传媒|物流|房地产|汽车|零售|制造业|通信|电子|半导体|新能源|消费品|医疗|教育|咨询|人力资源服务|专业服务|非营利|政府|其他)$/i;
+  const CITY_LIKE = /^(?:北京|上海|广州|深圳|杭州|成都|南京|武汉|西安|苏州|天津|重庆|长沙|郑州|青岛|厦门|合肥|福州|济南|大连|沈阳|宁波|东莞|无锡|佛山|珠海|昆明|哈尔滨|长春|石家庄|南昌|贵阳|南宁|太原|兰州|海口|银川|西宁|乌鲁木齐|呼和浩特|拉萨|香港|澳门|台北|全国)$/;
+  const SKILL_LIKE = /^(?:react|reactjs|vue|vuejs|angular|node(?:\\.?js)?|typescript|javascript|java|python|go|golang|c\\+\\+|c#|php|ruby|swift|kotlin|sql|mysql|redis|mongodb|docker|kubernetes|k8s|linux|git|html5?|css3?|sass|less|webpack|vite|babel|next\\.?js|nuxt|spring|springboot|django|flask|graphql|restful|微服务|分布式|高并发|前端|前端开发|后端|后端开发|全栈|移动端|客户端|服务端|算法|测试|自动化测试|运维|devops|产品经理|设计师|运营|销售|市场|财务|法务|数据分析|大数据|人工智能|机器学习|嵌入式)(?:开发|工程师)?$/i;
+  const BENEFIT_LIKE = /(?:五险一金|六险一金|七险一金|带薪年假|带薪病假|年终奖|绩效奖金|节日福利|定期体检|弹性工作|免费班车|零食下午茶|股票期权|补充医疗|六险|七险|公积金|餐补|房补|交通补助|通讯补贴|双休|大小周)/;
   const seen = new Set();
   const jobs = [];
   for (const a of anchors) {
@@ -35,12 +169,12 @@ export const EXTRACT_JS = `(() => {
     if (!card || (card.innerText || '').length < 10) card = a.closest('div[class*="job-card"]') || a.parentElement?.parentElement;
     const lines = (card?.innerText || '').split('\\n').map(s => s.trim()).filter(Boolean);
     const pick = (re) => lines.find(l => re.test(l)) || '';
-    const nodeText = (node) => ((node && (node.innerText || node.textContent)) || '').trim();
-    const pickFromCard = (selectors) => {
-      if (!card || typeof card.querySelector !== 'function') return '';
-      for (const selector of selectors) {
-        const value = nodeText(card.querySelector(selector));
-        if (value) return value;
+    const pickCompanyFromCard = () => {
+      for (const selector of COMPANY_SELECTORS) {
+        for (const node of queryNodes(card, selector)) {
+          const value = visibleNodeText(node).replace(/\\s+/g, ' ').trim();
+          if (value) return value;
+        }
       }
       return '';
     };
@@ -61,12 +195,35 @@ export const EXTRACT_JS = `(() => {
       if (line === '招聘者') return true;
       return false;
     };
-    let company = pickFromCard(['.company-name', '[class*="company-name"]', '[class*="brand-name"]']);
+    const isCompanyCandidate = (line) => {
+      const value = String(line || '').trim().replace(/\\s+/g, ' ');
+      if (!value || value.length < 2 || value.length > 40) return false;
+      if (isMetadataLine(value)) return false;
+      if (/[\\u0000-\\u001f]/.test(value)) return false;
+      if (/[\\uE000-\\uF8FF]/.test(value)) return false;
+      if (CITY_LIKE.test(value)) return false;
+      if (INDUSTRY_LIKE.test(value)) return false;
+      if (SKILL_LIKE.test(value)) return false;
+      if (/^(?:软件|系统|平台|应用|游戏)?开发$/.test(value)) return false;
+      if (BENEFIT_LIKE.test(value)) return false;
+      if (/(?:先生|女士|小姐|老师)$/.test(value)) return false;
+      if (/^(?:HR|人事|招聘|经理|主管|总监|专员|顾问|负责人|老板|CEO|CTO|COO|CFO)$/i.test(value)) return false;
+      if (/^(?:[\\u4e00-\\u9fa5]{1,3})(?:先生|女士|小姐|老师|经理|主管|总监|专员|顾问|负责人)$/.test(value)) return false;
+      if (/(?:招聘|人事|HR)(?:经理|主管|专员|总监|顾问)/.test(value)) return false;
+      return true;
+    };
+    let company = pickCompanyFromCard();
     if (!company) {
-      const lastMetadata = lines.reduce((acc, line, index) => isMetadataLine(line) ? index : acc, -1);
-      const afterMetadata = lastMetadata >= 0 ? lines.slice(lastMetadata + 1).find(l => !isMetadataLine(l)) : '';
-      const candidates = lines.filter(l => !isMetadataLine(l));
-      company = afterMetadata || candidates[0] || '';
+      const candidates = [];
+      const seenCandidates = new Set();
+      for (const line of lines) {
+        const value = String(line || '').trim().replace(/\\s+/g, ' ');
+        if (!value || seenCandidates.has(value)) continue;
+        if (!isCompanyCandidate(value)) continue;
+        seenCandidates.add(value);
+        candidates.push(value);
+      }
+      company = candidates.length === 1 ? candidates[0] : '';
     }
     const salary = /[\\uE000-\\uF8FF]/.test(salaryRaw) ? '面议' : (salaryRaw || '面议');
     jobs.push({

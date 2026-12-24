@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { EXTRACT_JS, stopReasonForSignal, viewSignal } from '../../scripts/lib/boss-crawl/bridge'
 import { latchedRiskSignal, observeResponse } from '../../scripts/lib/boss-crawl/page-risk'
 import {
+  matchesCompanyFilter,
   parseCompanyFilter,
   selectBossCards
 } from '../../scripts/lib/boss-crawl/query'
@@ -12,6 +13,7 @@ import {
 } from '../../scripts/lib/boss-crawl/session'
 import {
   cooldownRemainingMs,
+  globalStatePath,
   markRisk,
   resolveCrawlState,
   saveState,
@@ -19,12 +21,13 @@ import {
   createState
 } from '../../scripts/lib/boss-crawl/state'
 import { execFileSync } from 'child_process'
-import { chmodSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'fs'
+import { chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join, resolve } from 'path'
 
-function writeFakeVbcli(dir: string, mode: 'risk' | 'filtered') {
+function writeFakeVbcli(dir: string, mode: 'risk' | 'filtered' | 'jobs' | 'risk-after-jobs') {
   const file = join(dir, `fake-vbcli-${mode}.cjs`)
+  const marker = join(dir, `fake-vbcli-${mode}.count`)
   const script = `#!/usr/bin/env node
 const fs = require('fs')
 const args = process.argv.slice(2)
@@ -42,17 +45,34 @@ if (command === 'tab-new') {
   process.exit(0)
 }
 if (command === 'exec') {
-  try { fs.readFileSync(0, 'utf8') } catch {}
+  let code = ''
+  try { code = fs.readFileSync(0, 'utf8') } catch {}
+  if (code.includes('scrollTop')) {
+    process.stdout.write(JSON.stringify({ ok: true, data: JSON.stringify({ scrolled: true, cards: 2 }) }) + '\\n')
+    process.exit(0)
+  }
   const mode = ${JSON.stringify(mode)}
-  const jobs = mode === 'filtered'
-    ? [
-        { sourceUrl: 'https://www.zhipin.com/job_detail/filtered-1.html', url: 'https://www.zhipin.com/web/geek/jobs', title: '前端工程师', company: '其他公司', city: '上海', salary: '面议', experience: '3-5年', degree: '本科', description: '前端开发', rawText: '前端工程师 面议 3-5年 本科' },
-        { sourceUrl: 'https://www.zhipin.com/job_detail/filtered-2.html', url: 'https://www.zhipin.com/web/geek/jobs', title: '前端开发', company: '另一公司', city: '上海', salary: '面议', experience: '3-5年', degree: '本科', description: '前端开发', rawText: '前端开发 面议 3-5年 本科' }
-      ]
-    : []
-  const payload = mode === 'risk'
-    ? { jobs: [], url: 'https://www.zhipin.com/web/geek/jobs', signal: { kind: 'risk', reason: 'risk_text' }, httpStatus: null }
-    : { jobs, url: 'https://www.zhipin.com/web/geek/jobs', signal: { kind: 'ok', reason: null }, httpStatus: null }
+  const filtered = [
+    { sourceUrl: 'https://www.zhipin.com/job_detail/filtered-1.html', url: 'https://www.zhipin.com/web/geek/jobs', title: '前端工程师', company: '其他公司', city: '上海', salary: '面议', experience: '3-5年', degree: '本科', description: '前端开发', rawText: '前端工程师 面议 3-5年 本科' },
+    { sourceUrl: 'https://www.zhipin.com/job_detail/filtered-2.html', url: 'https://www.zhipin.com/web/geek/jobs', title: '前端开发', company: '另一公司', city: '上海', salary: '面议', experience: '3-5年', degree: '本科', description: '前端开发', rawText: '前端开发 面议 3-5年 本科' }
+  ]
+  const collected = [
+    { sourceUrl: 'https://www.zhipin.com/job_detail/aaaaaaaaaaaaaaaaaaaa.html', url: 'https://www.zhipin.com/web/geek/jobs', title: '前端工程师', company: '字节跳动', city: '上海', salary: '面议', experience: '3-5年', degree: '本科', description: '负责前端开发', rawText: '前端工程师 面议 3-5年 本科' },
+    { sourceUrl: 'https://www.zhipin.com/job_detail/bbbbbbbbbbbbbbbbbbbb.html', url: 'https://www.zhipin.com/web/geek/jobs', title: '前端开发', company: '字节跳动', city: '上海', salary: '面议', experience: '3-5年', degree: '本科', description: '负责前端开发', rawText: '前端开发 面议 3-5年 本科' }
+  ]
+  const okPayload = { jobs: mode === 'filtered' ? filtered : collected, url: 'https://www.zhipin.com/web/geek/jobs', signal: { kind: 'ok', reason: null }, httpStatus: null }
+  const riskPayload = { jobs: [], url: 'https://www.zhipin.com/web/geek/jobs', signal: { kind: 'risk', reason: 'risk_text' }, httpStatus: null }
+  let payload = okPayload
+  if (mode === 'risk') {
+    payload = riskPayload
+  } else if (mode === 'risk-after-jobs') {
+    const marker = ${JSON.stringify(marker)}
+    let count = 0
+    try { count = Number(fs.readFileSync(marker, 'utf8')) || 0 } catch {}
+    count += 1
+    fs.writeFileSync(marker, String(count))
+    payload = count <= 1 ? okPayload : riskPayload
+  }
   process.stdout.write(JSON.stringify({ ok: true, data: JSON.stringify(payload) }) + '\\n')
   process.exit(0)
 }
@@ -102,16 +122,65 @@ function fakeResponse(input: {
   }
 }
 
-function evaluateExtractJs(input: { lines: string[]; companyText?: string }) {
+type FakeCompanyNodeSpec = {
+  text?: string
+  innerText?: string
+  textContent?: string
+  hidden?: boolean
+  ariaHidden?: string
+  display?: string
+  visibility?: string
+  opacity?: string
+  parentHidden?: boolean
+  parentDisplay?: string
+}
+
+function evaluateExtractJs(input: {
+  lines: string[]
+  companyText?: string
+  companyNodes?: FakeCompanyNodeSpec[]
+}) {
+  const specs = input.companyNodes ?? (input.companyText ? [{ text: input.companyText }] : [])
+  const companySelectors = [
+    '.company-name',
+    '[class*="company-name"]',
+    '[class*="companyName"]',
+    '[class*="brand-name"]',
+    '[class*="brandName"]'
+  ]
+  const makeNode = (spec: FakeCompanyNodeSpec) => {
+    const parent = spec.parentHidden || spec.parentDisplay
+      ? {
+          hidden: spec.parentHidden,
+          style: { display: spec.parentDisplay },
+          getAttribute: (name: string) => {
+            if (name === 'hidden') return spec.parentHidden ? '' : null
+            if (name === 'aria-hidden') return spec.parentHidden ? 'true' : null
+            return null
+          },
+          parentElement: null
+        }
+      : null
+    return {
+      innerText: spec.innerText ?? spec.text ?? '',
+      textContent: spec.textContent ?? spec.text ?? '',
+      hidden: spec.hidden ?? false,
+      style: { display: spec.display, visibility: spec.visibility, opacity: spec.opacity },
+      getAttribute: (name: string) => {
+        if (name === 'hidden') return spec.hidden ? '' : null
+        if (name === 'aria-hidden') return spec.ariaHidden ?? null
+        return null
+      },
+      parentElement: parent
+    }
+  }
+  const companyNodes = specs.map(makeNode)
   const card = {
     innerText: input.lines.join('\n'),
-    querySelector: (selector: string) => {
-      if (!input.companyText) return null
-      const selectors = ['.company-name', '[class*="company-name"]', '[class*="brand-name"]']
-      return selectors.includes(selector)
-        ? { innerText: input.companyText, textContent: input.companyText }
-        : null
-    }
+    querySelector: (selector: string) =>
+      companySelectors.includes(selector) ? companyNodes[0] ?? null : null,
+    querySelectorAll: (selector: string) =>
+      companySelectors.includes(selector) ? companyNodes : []
   }
   const anchor = {
     href: 'https://www.zhipin.com/job_detail/abcdef1234567890.html',
@@ -437,6 +506,85 @@ describe('BOSS 采集运行时风险与冷却', () => {
     expect(matched.filteredOut).toBe(0)
   })
 
+  it('EXTRACT_JS 跳过隐藏、透明、隐藏祖先与空 innerText 公司节点并选用后续可见节点', () => {
+    const payload = evaluateExtractJs({
+      lines: ['前端工程师', '20-30K', '上海·浦东新区', '3-5年', '本科'],
+      companyNodes: [
+        { text: '隐藏属性公司', hidden: true },
+        { text: '隐藏aria公司', ariaHidden: 'true' },
+        { text: '隐藏样式公司', display: 'none' },
+        { text: '隐藏可见性公司', visibility: 'hidden' },
+        { text: '隐藏透明公司', opacity: '0' },
+        { text: '隐藏祖先公司', parentDisplay: 'none' },
+        { text: '隐藏祖先aria公司', parentHidden: true },
+        { innerText: '', textContent: '仅textContent文本' },
+        { text: '字节跳动' }
+      ]
+    })
+    expect(payload.jobs).toHaveLength(1)
+    expect(payload.jobs[0].company).toBe('字节跳动')
+    expect(matchesCompanyFilter(payload.jobs[0].company, parseCompanyFilter('字节跳动'))).toBe(true)
+    const matched = selectBossCards({
+      jobs: payload.jobs as Array<{ sourceUrl: string; company?: string }>,
+      companyFilters: parseCompanyFilter('字节跳动'),
+      isProcessed: () => false,
+      collectedKeys: []
+    })
+    expect(matched.selected).toHaveLength(1)
+    expect(matched.filteredOut).toBe(0)
+  })
+
+  it('EXTRACT_JS 仅有隐藏公司节点时返回空公司', () => {
+    const payload = evaluateExtractJs({
+      lines: ['前端工程师', '20-30K', '上海·浦东新区', '3-5年', '本科', '1000-9999人', '刚刚活跃'],
+      companyNodes: [
+        { text: '隐藏公司', display: 'none' },
+        { text: '隐藏祖先公司', parentHidden: true },
+        { innerText: '', textContent: '仅隐藏文本' }
+      ]
+    })
+    expect(payload.jobs).toHaveLength(1)
+    expect(payload.jobs[0].company).toBe('')
+    const mismatched = selectBossCards({
+      jobs: payload.jobs as Array<{ sourceUrl: string; company?: string }>,
+      companyFilters: parseCompanyFilter('字节跳动'),
+      isProcessed: () => false,
+      collectedKeys: []
+    })
+    expect(mismatched.selected).toHaveLength(0)
+    expect(mismatched.filteredOut).toBe(1)
+  })
+
+  it('EXTRACT_JS 无公司节点时拒绝技能、行业、招聘者与尾部噪声，仅接受唯一可验证公司行', () => {
+    const payload = evaluateExtractJs({
+      lines: [
+        '前端工程师', '20-30K', '上海·浦东新区', '3-5年', '本科',
+        'React', '字节跳动', '互联网', '1000-9999人', '刚刚活跃', '王女士', '软件开发'
+      ]
+    })
+    expect(payload.jobs).toHaveLength(1)
+    expect(payload.jobs[0].company).toBe('字节跳动')
+    const matched = selectBossCards({
+      jobs: payload.jobs as Array<{ sourceUrl: string; company?: string }>,
+      companyFilters: parseCompanyFilter('字节跳动'),
+      isProcessed: () => false,
+      collectedKeys: []
+    })
+    expect(matched.selected).toHaveLength(1)
+    expect(matched.filteredOut).toBe(0)
+  })
+
+  it('EXTRACT_JS 无公司节点且候选歧义或仅有噪声时返回空公司', () => {
+    const ambiguous = evaluateExtractJs({
+      lines: ['前端工程师', '20-30K', '上海·浦东新区', '3-5年', '本科', '字节跳动', '腾讯', '1000-9999人']
+    })
+    expect(ambiguous.jobs[0].company).toBe('')
+    const noisy = evaluateExtractJs({
+      lines: ['前端工程师', '20-30K', '上海·浦东新区', '3-5年', '本科', 'React', '1000-9999人', '刚刚活跃', '软件开发']
+    })
+    expect(noisy.jobs[0].company).toBe('')
+  })
+
   it('vbcli CLI 风险停止路径包含 summary、filters、company 与 remaining_quota', () => {
     const root = mkdtempSync(join(tmpdir(), 'joblens-vbcli-stop-'))
     try {
@@ -527,6 +675,94 @@ describe('BOSS 采集运行时风险与冷却', () => {
       expect(envelope.data.warnings.join('\n')).toContain('本地公司过滤')
       expect(envelope.data.warnings.join('\n')).toContain('并非 BOSS 无结果')
       expect(envelope.pagination).toMatchObject({ round: 1, remaining_quota: 7 })
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('vbcli CLI 采集成功后导入失败仍按采集条数扣减全局配额，重启与更换查询共享', () => {
+    const root = mkdtempSync(join(tmpdir(), 'joblens-vbcli-quota-fail-'))
+    try {
+      const fake = writeFakeVbcli(root, 'jobs')
+      const stateDir = join(root, 'state')
+      const first = runVbcliCli([
+        '--keyword', '前端工程师',
+        '--city', '上海',
+        '--pages', '1',
+        '--limit', '5',
+        '--daily-limit', '5',
+        '--api', 'http://127.0.0.1:1',
+        '--confirm', 'true',
+        '--state-dir', stateDir,
+        '--vbcli', fake
+      ])
+      expect(first.exitCode).toBe(1)
+      const globalState = JSON.parse(readFileSync(globalStatePath(stateDir), 'utf8')) as {
+        daily: { date: string; count: number }
+      }
+      expect(globalState.daily.count).toBe(2)
+
+      const riskFake = writeFakeVbcli(root, 'risk')
+      const second = runVbcliCli([
+        '--keyword', '后端工程师',
+        '--city', '北京',
+        '--pages', '1',
+        '--limit', '5',
+        '--daily-limit', '5',
+        '--confirm', 'true',
+        '--state-dir', stateDir,
+        '--vbcli', riskFake
+      ])
+      expect(second.exitCode).toBe(1)
+      const envelope = JSON.parse(second.stdout.trim()) as {
+        error: { code: string } | null
+        data: { requested: number }
+        pagination: { remaining_quota: number }
+      }
+      expect(envelope.error?.code).toBe('RISK_DETECTED')
+      expect(envelope.data.requested).toBe(3)
+      expect(envelope.pagination.remaining_quota).toBe(3)
+      const afterRestart = JSON.parse(readFileSync(globalStatePath(stateDir), 'utf8')) as {
+        daily: { count: number }
+      }
+      expect(afterRestart.daily.count).toBe(2)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('vbcli CLI 采集后触发风控仍扣减已采集配额并写入冷却', () => {
+    const root = mkdtempSync(join(tmpdir(), 'joblens-vbcli-quota-risk-'))
+    try {
+      const fake = writeFakeVbcli(root, 'risk-after-jobs')
+      const stateDir = join(root, 'state')
+      const { exitCode, stdout } = runVbcliCli([
+        '--keyword', '前端工程师',
+        '--city', '上海',
+        '--pages', '2',
+        '--limit', '5',
+        '--daily-limit', '5',
+        '--confirm', 'true',
+        '--state-dir', stateDir,
+        '--vbcli', fake
+      ])
+      expect(exitCode).toBe(1)
+      const envelope = JSON.parse(stdout.trim()) as {
+        ok: boolean
+        error: { code: string } | null
+        data: { collected: number }
+        pagination: { remaining_quota: number }
+      }
+      expect(envelope.ok).toBe(false)
+      expect(envelope.error?.code).toBe('RISK_DETECTED')
+      expect(envelope.data.collected).toBe(2)
+      expect(envelope.pagination.remaining_quota).toBe(3)
+      const globalState = JSON.parse(readFileSync(globalStatePath(stateDir), 'utf8')) as {
+        daily: { count: number }
+        cooldownUntil: string | null
+      }
+      expect(globalState.daily.count).toBe(2)
+      expect(globalState.cooldownUntil).toBeTruthy()
     } finally {
       rmSync(root, { recursive: true, force: true })
     }
