@@ -164,6 +164,45 @@ export function summarizeBossRun(
   }
 }
 
+export type BossCardCandidate = {
+  sourceUrl: string
+  company?: string
+}
+
+export type BossCardSelection<T extends BossCardCandidate> = {
+  selected: T[]
+  filteredOut: number
+  skippedExisting: number
+}
+
+export function selectBossCards<T extends BossCardCandidate>(input: {
+  jobs: readonly T[]
+  companyFilters: readonly string[]
+  isProcessed: (sourceUrl: string) => boolean
+  collectedKeys: readonly string[]
+  remaining?: number
+}): BossCardSelection<T> {
+  const selected: T[] = []
+  let filteredOut = 0
+  let skippedExisting = 0
+  const seen = new Set(input.collectedKeys)
+  const remaining = input.remaining ?? Number.POSITIVE_INFINITY
+  for (const job of input.jobs) {
+    if (selected.length >= remaining) break
+    if (!matchesCompanyFilter(job.company ?? '', input.companyFilters)) {
+      filteredOut += 1
+      continue
+    }
+    if (input.isProcessed(job.sourceUrl) || seen.has(job.sourceUrl)) {
+      skippedExisting += 1
+      continue
+    }
+    selected.push(job)
+    seen.add(job.sourceUrl)
+  }
+  return { selected, filteredOut, skippedExisting }
+}
+
 export type BossCliFilters = Partial<Record<BossFilterKey, string>>
 
 export type BossCliArgs = {
@@ -212,11 +251,14 @@ export function parseBossCliArgs(
     return Number.isFinite(parsed) ? Math.min(max, Math.max(min, Math.round(parsed))) : fallback
   }
   const filters: BossCliFilters = {}
-  for (const key of BOSS_FILTER_KEYS) {
-    const raw = params.get(key)
-    if (raw === undefined) continue
-    const code = resolveBossFilter(key, raw)
-    if (code) filters[key] = raw.trim()
+  const help = params.get('help') === 'true'
+  if (!help) {
+    for (const key of BOSS_FILTER_KEYS) {
+      const raw = params.get(key)
+      if (raw === undefined) continue
+      const code = resolveBossFilter(key, raw)
+      if (code) filters[key] = raw.trim()
+    }
   }
   return {
     keyword: params.get('keyword') ?? '',
@@ -234,6 +276,6 @@ export function parseBossCliArgs(
     vbcli: params.get('vbcli') ?? 'vbcli',
     company: params.get('company'),
     filters,
-    help: params.get('help') === 'true'
+    help
   }
 }

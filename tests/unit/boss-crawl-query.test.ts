@@ -7,6 +7,7 @@ import {
   parseBossCliArgs,
   parseCompanyFilter,
   resolveBossFilter,
+  selectBossCards,
   summarizeBossRun
 } from '../../scripts/lib/boss-crawl/query'
 
@@ -223,6 +224,12 @@ describe('BOSS vbcli CLI 参数解析', () => {
     expect(parseBossCliArgs(['--help'], {}).help).toBe(true)
   })
 
+  it('--help 优先于非法筛选校验', () => {
+    const args = parseBossCliArgs(['--help', '--scale', '非法规模'], {})
+    expect(args.help).toBe(true)
+    expect(args.filters).toEqual({})
+  })
+
   it('非法筛选在解析时抛出 INVALID_FILTER', () => {
     expect(() => parseBossCliArgs([
       '--keyword', '前端',
@@ -256,5 +263,96 @@ describe('BOSS vbcli CLI 参数解析', () => {
     for (const key of ['scale', 'stage', 'experience', 'degree', 'industry']) {
       expect(url.searchParams.has(key)).toBe(false)
     }
+  })
+})
+
+describe('BOSS 每轮卡片选择', () => {
+  const card = (sourceUrl: string, company: string) => ({ sourceUrl, company })
+
+  it('先执行公司过滤，再对剩余卡片做 processed/collected 去重', () => {
+    const checked: string[] = []
+    const result = selectBossCards({
+      jobs: [
+        card('u-filtered', '其他公司'),
+        card('u-processed', '字节跳动'),
+        card('u-collected', '字节跳动'),
+        card('u-new', '字节跳动')
+      ],
+      companyFilters: ['字节'],
+      isProcessed: (key) => {
+        checked.push(key)
+        return key === 'u-processed'
+      },
+      collectedKeys: ['u-collected']
+    })
+    expect(result.selected.map((job) => job.sourceUrl)).toEqual(['u-new'])
+    expect(result.filteredOut).toBe(1)
+    expect(result.skippedExisting).toBe(2)
+    expect(checked).toEqual(['u-processed', 'u-collected', 'u-new'])
+  })
+
+  it('公司过滤掉的卡片不进入 processed 检查也不写入 collectedKeys', () => {
+    const checked: string[] = []
+    const collectedKeys = ['u-old']
+    const result = selectBossCards({
+      jobs: [card('u-filtered', '其他公司')],
+      companyFilters: ['字节'],
+      isProcessed: (key) => {
+        checked.push(key)
+        return false
+      },
+      collectedKeys
+    })
+    expect(result.selected).toEqual([])
+    expect(result.filteredOut).toBe(1)
+    expect(result.skippedExisting).toBe(0)
+    expect(checked).toEqual([])
+    expect(collectedKeys).toEqual(['u-old'])
+  })
+
+  it('重复卡片与已采集卡片计入 skipped_existing，同一轮内也去重', () => {
+    const result = selectBossCards({
+      jobs: [
+        card('u-dup', '字节跳动'),
+        card('u-dup', '字节跳动'),
+        card('u-old', '字节跳动')
+      ],
+      companyFilters: [],
+      isProcessed: () => false,
+      collectedKeys: ['u-old']
+    })
+    expect(result.selected.map((job) => job.sourceUrl)).toEqual(['u-dup'])
+    expect(result.skippedExisting).toBe(2)
+    expect(result.filteredOut).toBe(0)
+  })
+
+  it('遵守剩余上限并在达到上限后停止统计', () => {
+    const result = selectBossCards({
+      jobs: [
+        card('u-filtered', '其他公司'),
+        card('u-1', '字节跳动'),
+        card('u-2', '字节跳动'),
+        card('u-3', '其他公司')
+      ],
+      companyFilters: ['字节'],
+      isProcessed: () => false,
+      collectedKeys: [],
+      remaining: 1
+    })
+    expect(result.selected.map((job) => job.sourceUrl)).toEqual(['u-1'])
+    expect(result.filteredOut).toBe(1)
+    expect(result.skippedExisting).toBe(0)
+  })
+
+  it('公司过滤为空时所有未处理卡片都可被选中', () => {
+    const result = selectBossCards({
+      jobs: [card('u-1', 'A 公司'), card('u-2', 'B 公司')],
+      companyFilters: [],
+      isProcessed: () => false,
+      collectedKeys: []
+    })
+    expect(result.selected.map((job) => job.sourceUrl)).toEqual(['u-1', 'u-2'])
+    expect(result.filteredOut).toBe(0)
+    expect(result.skippedExisting).toBe(0)
   })
 })

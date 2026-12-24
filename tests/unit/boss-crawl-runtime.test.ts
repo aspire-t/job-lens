@@ -14,9 +14,66 @@ import {
   createState
 } from '../../scripts/lib/boss-crawl/state'
 import { execFileSync } from 'child_process'
-import { mkdtempSync, readdirSync, rmSync } from 'fs'
+import { chmodSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join, resolve } from 'path'
+
+function writeFakeVbcli(dir: string, mode: 'risk' | 'filtered') {
+  const file = join(dir, `fake-vbcli-${mode}.cjs`)
+  const script = `#!/usr/bin/env node
+const fs = require('fs')
+const args = process.argv.slice(2)
+const command = args[0]
+if (command === 'status') {
+  process.stdout.write(JSON.stringify({ ok: true, data: { ready: true } }) + '\\n')
+  process.exit(0)
+}
+if (command === 'daemon') {
+  process.stdout.write(JSON.stringify({ ok: true, data: {} }) + '\\n')
+  process.exit(0)
+}
+if (command === 'tab-new') {
+  process.stdout.write(JSON.stringify({ ok: true, data: { url: args[1] } }) + '\\n')
+  process.exit(0)
+}
+if (command === 'exec') {
+  try { fs.readFileSync(0, 'utf8') } catch {}
+  const mode = ${JSON.stringify(mode)}
+  const jobs = mode === 'filtered'
+    ? [
+        { sourceUrl: 'https://www.zhipin.com/job_detail/filtered-1.html', url: 'https://www.zhipin.com/web/geek/jobs', title: '前端工程师', company: '其他公司', city: '上海', salary: '面议', experience: '3-5年', degree: '本科', description: '前端开发', rawText: '前端工程师 面议 3-5年 本科' },
+        { sourceUrl: 'https://www.zhipin.com/job_detail/filtered-2.html', url: 'https://www.zhipin.com/web/geek/jobs', title: '前端开发', company: '另一公司', city: '上海', salary: '面议', experience: '3-5年', degree: '本科', description: '前端开发', rawText: '前端开发 面议 3-5年 本科' }
+      ]
+    : []
+  const payload = mode === 'risk'
+    ? { jobs: [], url: 'https://www.zhipin.com/web/geek/jobs', signal: { kind: 'risk', reason: 'risk_text' }, httpStatus: null }
+    : { jobs, url: 'https://www.zhipin.com/web/geek/jobs', signal: { kind: 'ok', reason: null }, httpStatus: null }
+  process.stdout.write(JSON.stringify({ ok: true, data: JSON.stringify(payload) }) + '\\n')
+  process.exit(0)
+}
+process.stdout.write(JSON.stringify({ ok: false, errorCode: 'UNKNOWN', error: 'unknown command' }) + '\\n')
+process.exit(1)
+`
+  writeFileSync(file, script, 'utf8')
+  chmodSync(file, 0o755)
+  return file
+}
+
+function runVbcliCli(args: string[], env: Record<string, string> = {}) {
+  const cli = resolve(process.cwd(), 'scripts/boss-vbcli-crawl.ts')
+  const tsx = resolve(process.cwd(), 'node_modules/.bin/tsx')
+  try {
+    const stdout = execFileSync(tsx, [cli, ...args], {
+      encoding: 'utf8',
+      timeout: 30000,
+      env: { ...process.env, ...env }
+    })
+    return { exitCode: 0, stdout }
+  } catch (error) {
+    const failure = error as { status?: number; stdout?: string }
+    return { exitCode: failure.status ?? 1, stdout: failure.stdout ?? '' }
+  }
+}
 
 function fakeNavigationPage(input: {
   url?: string
@@ -260,6 +317,110 @@ describe('BOSS 采集运行时风险与冷却', () => {
       expect(readdirSync(dir)).toEqual([])
     } finally {
       rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('vbcli CLI --help 优先于非法筛选并打印帮助', () => {
+    const { exitCode, stdout } = runVbcliCli(['--help', '--scale', '非法规模'])
+    expect(exitCode).toBe(0)
+    expect(stdout).toContain('用法：')
+    expect(stdout).toContain('--company')
+    expect(stdout).toContain('--industry')
+    expect(stdout).not.toContain('INVALID_FILTER')
+  })
+
+  it('vbcli CLI 风险停止路径包含 summary、filters、company 与 remaining_quota', () => {
+    const root = mkdtempSync(join(tmpdir(), 'joblens-vbcli-stop-'))
+    try {
+      const fake = writeFakeVbcli(root, 'risk')
+      const stateDir = join(root, 'state')
+      const { exitCode, stdout } = runVbcliCli([
+        '--keyword', '前端工程师',
+        '--city', '上海',
+        '--pages', '1',
+        '--daily-limit', '5',
+        '--salary', '20-50K',
+        '--company', '字节',
+        '--confirm', 'true',
+        '--state-dir', stateDir,
+        '--vbcli', fake
+      ])
+      expect(exitCode).toBe(1)
+      const envelope = JSON.parse(stdout.trim()) as {
+        ok: boolean
+        data: {
+          summary: Record<string, number>
+          filters: Record<string, string>
+          company: string
+          warnings: string[]
+        }
+        error: { code: string } | null
+        pagination: { round: number; remaining_quota: number }
+      }
+      expect(envelope.ok).toBe(false)
+      expect(envelope.error?.code).toBe('RISK_DETECTED')
+      expect(envelope.data.summary).toEqual({
+        new: 0,
+        existing: 0,
+        failed: 0,
+        skipped_existing: 0,
+        filtered_out: 0
+      })
+      expect(envelope.data.filters).toEqual({ salary: '20-50K' })
+      expect(envelope.data.company).toBe('字节')
+      expect(envelope.data.warnings).toEqual([])
+      expect(envelope.pagination).toMatchObject({ round: 1, remaining_quota: 5 })
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('vbcli CLI 成功但全部被公司过滤时返回 summary 并提示本地过滤', () => {
+    const root = mkdtempSync(join(tmpdir(), 'joblens-vbcli-filtered-'))
+    try {
+      const fake = writeFakeVbcli(root, 'filtered')
+      const stateDir = join(root, 'state')
+      const { exitCode, stdout } = runVbcliCli([
+        '--keyword', '前端工程师',
+        '--city', '上海',
+        '--pages', '1',
+        '--daily-limit', '7',
+        '--company', '字节',
+        '--salary', '405',
+        '--confirm', 'true',
+        '--state-dir', stateDir,
+        '--vbcli', fake
+      ])
+      expect(exitCode).toBe(0)
+      const envelope = JSON.parse(stdout.trim()) as {
+        ok: boolean
+        data: {
+          collected: number
+          summary: Record<string, number>
+          filters: Record<string, string>
+          company: string
+          warnings: string[]
+        }
+        error: unknown
+        pagination: { round: number; remaining_quota: number }
+      }
+      expect(envelope.ok).toBe(true)
+      expect(envelope.error).toBeNull()
+      expect(envelope.data.collected).toBe(0)
+      expect(envelope.data.summary).toEqual({
+        new: 0,
+        existing: 0,
+        failed: 0,
+        skipped_existing: 0,
+        filtered_out: 2
+      })
+      expect(envelope.data.filters).toEqual({ salary: '405' })
+      expect(envelope.data.company).toBe('字节')
+      expect(envelope.data.warnings.join('\n')).toContain('本地公司过滤')
+      expect(envelope.data.warnings.join('\n')).toContain('并非 BOSS 无结果')
+      expect(envelope.pagination).toMatchObject({ round: 1, remaining_quota: 7 })
+    } finally {
+      rmSync(root, { recursive: true, force: true })
     }
   })
 })

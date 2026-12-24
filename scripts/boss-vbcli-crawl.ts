@@ -15,9 +15,9 @@ import { buildEnvelope } from './lib/boss-crawl/envelope'
 import { jitteredDelay } from './lib/boss-crawl/pacing'
 import {
   buildBossSearchUrl,
-  matchesCompanyFilter,
   parseBossCliArgs,
   parseCompanyFilter,
+  selectBossCards,
   summarizeBossRun,
   type BossCliArgs,
   type BossCliFilters
@@ -248,16 +248,16 @@ async function main() {
       prevCardCount = -1
       stagnantRounds = 0
     }
-    for (const job of pageJobs) {
-      if (collected.length >= effectiveLimit) break
-      if (!matchesCompanyFilter(job.company ?? '', companyFilters)) {
-        filteredOut += 1
-        continue
-      }
-      if (isProcessed(state, job.sourceUrl) || collectedKeys.includes(job.sourceUrl)) {
-        skippedExisting += 1
-        continue
-      }
+    const selection = selectBossCards({
+      jobs: pageJobs,
+      companyFilters,
+      isProcessed: (key) => isProcessed(state, key),
+      collectedKeys,
+      remaining: effectiveLimit - collected.length
+    })
+    filteredOut += selection.filteredOut
+    skippedExisting += selection.skippedExisting
+    for (const job of selection.selected) {
       const freshness = parseFreshness(job.rawText ?? job.description)
       const detail = job as VbcliRawJob & OptionalDetailFields
       collected.push({
@@ -295,6 +295,10 @@ async function main() {
     const isRisk = stopReason?.code === 'RISK_DETECTED'
     if (isRisk && stopReason) markRisk(state, stopReason.code, stopReason.message)
     saveState(stateFile, state)
+    const warnings: string[] = []
+    if (!stopReason && collected.length === 0 && filteredOut > 0) {
+      warnings.push(`本地公司过滤未匹配任何岗位：已本地过滤 ${filteredOut} 条，并非 BOSS 无结果；请检查 --company 参数`)
+    }
     emit(buildEnvelope({
       ok: !stopReason,
       command: 'crawl:boss',
@@ -308,7 +312,7 @@ async function main() {
         duplicate: 0,
         failed: 0,
         results: [],
-        warnings: [],
+        warnings,
         summary: summarizeBossRun({ imported: 0, duplicate: 0, failed: 0 }, skippedExisting, filteredOut),
         filters,
         company,
