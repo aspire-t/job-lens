@@ -35,13 +35,39 @@ export const EXTRACT_JS = `(() => {
     if (!card || (card.innerText || '').length < 10) card = a.closest('div[class*="job-card"]') || a.parentElement?.parentElement;
     const lines = (card?.innerText || '').split('\\n').map(s => s.trim()).filter(Boolean);
     const pick = (re) => lines.find(l => re.test(l)) || '';
+    const nodeText = (node) => ((node && (node.innerText || node.textContent)) || '').trim();
+    const pickFromCard = (selectors) => {
+      if (!card || typeof card.querySelector !== 'function') return '';
+      for (const selector of selectors) {
+        const value = nodeText(card.querySelector(selector));
+        if (value) return value;
+      }
+      return '';
+    };
     const salaryRaw = pick(/K|薪|面议|元/) || '';
     const exp = pick(/年|经验不限|在校|应届/) || '未注明';
     const degree = pick(/本科|大专|硕士|博士|学历不限|高中|中专/) || '未注明';
     const cityLine = lines.find(l => l.includes('·') && !l.includes('K')) || '';
     const city = cityLine.split('·')[0] || '上海';
-    const companyIdx = lines.findIndex(l => l === salaryRaw);
-    const company = (companyIdx >= 0 && lines[companyIdx + 3]) ? lines[companyIdx + 3] : (lines[lines.length - 1] || '未注明');
+    const isMetadataLine = (line) => {
+      if (!line) return true;
+      if (line === title || line === salaryRaw || line === cityLine || line === exp || line === degree) return true;
+      if (/K|薪|面议|元/.test(line)) return true;
+      if (line.includes('·')) return true;
+      if (/年|经验不限|在校|应届/.test(line)) return true;
+      if (/本科|大专|硕士|博士|学历不限|高中|中专/.test(line)) return true;
+      if (/活跃|在线/.test(line)) return true;
+      if (/^\\d+(?:-\\d+)?人(?:以上)?$/.test(line)) return true;
+      if (line === '招聘者') return true;
+      return false;
+    };
+    let company = pickFromCard(['.company-name', '[class*="company-name"]', '[class*="brand-name"]']);
+    if (!company) {
+      const lastMetadata = lines.reduce((acc, line, index) => isMetadataLine(line) ? index : acc, -1);
+      const afterMetadata = lastMetadata >= 0 ? lines.slice(lastMetadata + 1).find(l => !isMetadataLine(l)) : '';
+      const candidates = lines.filter(l => !isMetadataLine(l));
+      company = afterMetadata || candidates[0] || '';
+    }
     const salary = /[\\uE000-\\uF8FF]/.test(salaryRaw) ? '面议' : (salaryRaw || '面议');
     jobs.push({
       sourceUrl: cleanUrl,

@@ -118,6 +118,24 @@ function buildJdDictionary() {
   return Array.from(dictionary.values())
 }
 
+const SKILL_VERSION_SUFFIX = /^(.+?)[\s_-]*v?\d+(?:\.\d+)*$/i
+
+function canonicalSkill(
+  cleaned: string,
+  skillLabels: Map<string, string>
+): { key: string; label: string } {
+  const lower = cleaned.toLowerCase()
+  const exact = skillLabels.get(lower)
+  if (exact) return { key: lower, label: exact }
+  const match = cleaned.match(SKILL_VERSION_SUFFIX)
+  if (match) {
+    const baseKey = match[1].trim().toLowerCase()
+    const baseLabel = skillLabels.get(baseKey)
+    if (baseLabel) return { key: baseKey, label: baseLabel }
+  }
+  return { key: lower, label: cleaned }
+}
+
 export function computeJobInsights(jobs: readonly InsightJob[]): JobInsights {
   const salaryCounts = new Map<string, number>()
   const experienceCounts = new Map<string, number>()
@@ -160,13 +178,13 @@ export function computeJobInsights(jobs: readonly InsightJob[]): JobInsights {
       if (typeof rawSkill !== 'string') continue
       const cleaned = cleanLabel(rawSkill)
       if (!cleaned) continue
-      const key = cleaned.toLowerCase()
-      if (jobSkillKeys.has(key)) continue
-      jobSkillKeys.add(key)
-      let label = skillLabels.get(key)
-      if (!label) {
+      const canonical = canonicalSkill(cleaned, skillLabels)
+      if (jobSkillKeys.has(canonical.key)) continue
+      jobSkillKeys.add(canonical.key)
+      let label = canonical.label
+      if (!skillLabels.has(canonical.key)) {
         label = cleaned
-        skillLabels.set(key, label)
+        skillLabels.set(canonical.key, label)
       }
       increment(skillCounts, label)
     }

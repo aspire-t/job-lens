@@ -14,9 +14,11 @@ import { resolveBossCityCode } from './lib/boss-crawl/cities'
 import { buildEnvelope } from './lib/boss-crawl/envelope'
 import { jitteredDelay } from './lib/boss-crawl/pacing'
 import {
+  MAX_BOSS_CRAWL_LIMIT,
   buildBossSearchUrl,
   parseBossCliArgs,
   parseCompanyFilter,
+  resolveEffectiveBossLimit,
   selectBossCards,
   summarizeBossRun,
   type BossCliArgs,
@@ -51,9 +53,9 @@ const HELP_TEXT = `用法：npm run crawl:boss:vbcli -- --keyword "前端工程�
   --degree <标签|代码>        学历筛选（页面 URL query）
   --industry <标签|代码>      行业筛选（页面 URL query）
   --pages <1-20>              滚动轮次，默认 8
-  --limit <1-200>             单次采集上限，默认 60
+  --limit <1-30>              单次采集上限，默认 30（超过 30 会被拒绝）
   --throttle <1000-30000>     节流毫秒，默认 3000（带抖动且不低于 1s）
-  --daily-limit <1-200>       每日配额，默认 30
+  --daily-limit <1-30>        每日配额，默认 30（超过 30 会被拒绝）
   --state-dir <目录>          断点目录，默认 ./.boss-crawl
   --resume true               断点续跑
   --api <地址> --email <邮箱> --invite <邀请码> --vbcli <命令>
@@ -166,6 +168,13 @@ async function main() {
     if (error instanceof Error && error.message.startsWith('INVALID_FILTER:')) {
       throw new CliError('INVALID_FILTER', error.message)
     }
+    if (error instanceof Error && error.message.startsWith('LIMIT_EXCEEDED:')) {
+      const [, key, raw] = error.message.split(':')
+      throw new CliError(
+        'LIMIT_EXCEEDED',
+        `--${key} 超过上限 ${MAX_BOSS_CRAWL_LIMIT}（收到 ${raw}）；单次采集与每日配额均不得超过 ${MAX_BOSS_CRAWL_LIMIT}`
+      )
+    }
     throw error
   }
   if (args.help) {
@@ -179,21 +188,22 @@ async function main() {
   const company = args.company ?? ''
   const companyFilters = parseCompanyFilter(company)
   const filters = args.filters
+  const dailyLimit = Math.min(args.dailyLimit, MAX_BOSS_CRAWL_LIMIT)
   const stateFile = statePath(args.stateDir, args.keyword, args.city)
   const { state, cooldownMs } = resolveCrawlState({
     stateFile,
     keyword: args.keyword,
     city: args.city,
     limit: args.limit,
-    dailyLimit: args.dailyLimit,
+    dailyLimit,
     resume: args.resume
   })
   if (cooldownMs > 0) {
     throw new CliError('COOLDOWN_ACTIVE', `风控冷却中，请约 ${Math.ceil(cooldownMs / 60000)} 分钟后再试（不要尝试绕过平台风控）`)
   }
-  const quota = remainingQuota(state, args.dailyLimit)
+  const quota = remainingQuota(state, dailyLimit)
   if (quota <= 0) throw new CliError('DAILY_QUOTA_REACHED', '今日采集配额已用完')
-  const effectiveLimit = Math.min(args.limit, quota)
+  const effectiveLimit = resolveEffectiveBossLimit(args.limit, quota)
   saveState(stateFile, state)
 
   const collected: BossBatchItem[] = []
@@ -325,7 +335,7 @@ async function main() {
           }
         : DEFAULT_HINTS,
       extra: {
-        pagination: { round: state.pageCursor, remaining_quota: remainingQuota(state, args.dailyLimit) }
+        pagination: { round: state.pageCursor, remaining_quota: remainingQuota(state, dailyLimit) }
       }
     }))
     if (stopReason) process.exitCode = 1
@@ -378,7 +388,7 @@ async function main() {
     },
     hints: DEFAULT_HINTS,
     extra: {
-      pagination: { round: state.pageCursor, remaining_quota: remainingQuota(state, args.dailyLimit) }
+      pagination: { round: state.pageCursor, remaining_quota: remainingQuota(state, dailyLimit) }
     }
   }))
 }

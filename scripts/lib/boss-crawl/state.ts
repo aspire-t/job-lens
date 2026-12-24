@@ -1,6 +1,6 @@
 import { createHash } from 'crypto'
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'fs'
-import { join, resolve } from 'path'
+import { dirname, join, resolve } from 'path'
 
 export type CrawlState = {
   keyword: string
@@ -15,6 +15,15 @@ export type CrawlState = {
   updatedAt: string
 }
 
+export type GlobalCrawlState = {
+  daily: { date: string; count: number }
+  cooldownUntil: string | null
+  lastRisk: CrawlState['lastRisk'] | null
+  updatedAt: string
+}
+
+export const GLOBAL_STATE_FILE = 'boss-crawl-global.json'
+
 function today() {
   return new Date().toISOString().slice(0, 10)
 }
@@ -22,6 +31,14 @@ function today() {
 export function statePath(root: string, keyword: string, city: string) {
   const hash = createHash('sha256').update(`${keyword}|${city}`).digest('hex').slice(0, 12)
   return join(resolve(root), `boss-crawl-${hash}.json`)
+}
+
+export function globalStatePath(root: string) {
+  return join(resolve(root), GLOBAL_STATE_FILE)
+}
+
+function globalFileFor(stateFile: string) {
+  return join(dirname(resolve(stateFile)), GLOBAL_STATE_FILE)
 }
 
 export function createState(keyword: string, city: string, limit: number, dailyLimit: number): CrawlState {
@@ -55,12 +72,49 @@ export function loadState(path: string): CrawlState | null {
   }
 }
 
+export function loadGlobalState(path: string): GlobalCrawlState | null {
+  if (!existsSync(path)) return null
+  try {
+    const parsed = JSON.parse(readFileSync(path, 'utf8')) as Partial<GlobalCrawlState>
+    const count = typeof parsed.daily?.count === 'number' && Number.isFinite(parsed.daily.count)
+      ? Math.max(0, Math.trunc(parsed.daily.count))
+      : 0
+    const date = typeof parsed.daily?.date === 'string' ? parsed.daily.date : today()
+    const daily = date === today() ? { date, count } : { date: today(), count: 0 }
+    return {
+      daily,
+      cooldownUntil: typeof parsed.cooldownUntil === 'string' ? parsed.cooldownUntil : null,
+      lastRisk: parsed.lastRisk ?? null,
+      updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : new Date().toISOString()
+    }
+  } catch {
+    return null
+  }
+}
+
+export function saveGlobalState(path: string, state: CrawlState) {
+  mkdirSync(dirname(resolve(path)), { recursive: true })
+  const daily = state.daily.date === today()
+    ? { date: state.daily.date, count: Math.max(0, Math.trunc(state.daily.count)) }
+    : { date: today(), count: 0 }
+  const globalState: GlobalCrawlState = {
+    daily,
+    cooldownUntil: state.cooldownUntil ?? null,
+    lastRisk: state.lastRisk ?? null,
+    updatedAt: new Date().toISOString()
+  }
+  const tmp = `${path}.tmp`
+  writeFileSync(tmp, JSON.stringify(globalState, null, 2), 'utf8')
+  renameSync(tmp, path)
+}
+
 export function saveState(path: string, state: CrawlState) {
-  mkdirSync(resolve(path, '..'), { recursive: true })
+  mkdirSync(dirname(resolve(path)), { recursive: true })
   state.updatedAt = new Date().toISOString()
   const tmp = `${path}.tmp`
   writeFileSync(tmp, JSON.stringify(state, null, 2), 'utf8')
   renameSync(tmp, path)
+  saveGlobalState(globalFileFor(path), state)
 }
 
 export function isProcessed(state: CrawlState, key: string) {
@@ -107,16 +161,21 @@ export function resolveCrawlState(input: {
 }): { state: CrawlState; cooldownMs: number } {
   const now = input.now ?? new Date()
   const saved = loadState(input.stateFile)
+  const global = loadGlobalState(globalFileFor(input.stateFile))
   const sameQuery = saved && saved.keyword === input.keyword && saved.city === input.city
   let state: CrawlState
   if (input.resume && sameQuery) {
     state = saved
-  } else if (sameQuery) {
-    state = createState(input.keyword, input.city, input.limit, input.dailyLimit)
-    state.cooldownUntil = saved.cooldownUntil ?? null
-    state.lastRisk = saved.lastRisk ?? null
   } else {
     state = createState(input.keyword, input.city, input.limit, input.dailyLimit)
   }
+  const dailySource = global?.daily ?? saved?.daily ?? state.daily
+  state.daily = dailySource.date === today()
+    ? { date: today(), count: Math.max(0, Math.trunc(dailySource.count)) }
+    : { date: today(), count: 0 }
+  state.daily.date = today()
+  const riskSource = global ?? saved
+  state.cooldownUntil = riskSource?.cooldownUntil ?? null
+  state.lastRisk = riskSource?.lastRisk ?? null
   return { state, cooldownMs: cooldownRemainingMs(state, now) }
 }

@@ -1,117 +1,38 @@
-import { chromium } from '@playwright/test'
-import { mkdirSync } from 'fs'
-import { resolve } from 'path'
-import { extractJobDetail } from './lib/boss-crawl/selectors'
+import { buildEnvelope } from './lib/boss-crawl/envelope'
 
-type Args = {
-  url: string
-  profile: string
-  api: string
-  email: string
-  inviteCode: string
-  confirmed: boolean
-  auto: boolean
-}
+const HELP_TEXT = `用法：npm run import:boss -- --help
 
-function parseArgs(): Args {
-  const params = new Map<string, string>()
-  process.argv.slice(2).forEach((item, index, all) => {
-    if (!item.startsWith('--')) return
-    const key = item.slice(2)
-    const next = all[index + 1]
-    if (next && !next.startsWith('--')) params.set(key, next)
-  })
-  return {
-    url: params.get('url') ?? '',
-    profile: resolve(params.get('profile') ?? './.boss-profile'),
-    api: params.get('api') ?? 'http://127.0.0.1:3000',
-    email: params.get('email') ?? 'demo@joblens.local',
-    inviteCode: params.get('invite') ?? process.env.INVITE_CODE ?? 'JOBLENS-INVITE-2026',
-    confirmed: params.get('confirm') === 'true',
-    auto: params.get('auto') === 'true'
-  }
-}
+该 Playwright 入口已禁用（AUTOMATION_DISABLED）。
+原入口会在自带 Profile 中自动打开 BOSS 职位详情页，违反“不自动打开详情页、只读取用户已打开的真实 Chrome 可见页面”的合规要求，因此不再启动浏览器，也不会发起任何网络请求。
 
-async function postJson(url: string, body: unknown, cookie?: string) {
-  const response = await fetch(url, {
-    method: 'POST',
-    headers: {
-      'content-type': 'application/json',
-      ...(cookie ? { cookie } : {})
+合规的单条详情导入方式：
+1. 在你已登录的真实 Chrome 中手动打开 BOSS 职位详情页；
+2. 在扩展弹窗点击“读取当前页并导入”，由浏览器扩展只读取当前已打开详情页的可见 DOM。
+
+关键词搜索批量采集请使用：npm run crawl:boss:vbcli -- --keyword "前端工程师" --city "上海" --confirm true`
+
+const DISABLED_MESSAGE = 'import:boss 的 Playwright 自动打开详情页入口已禁用；请使用浏览器扩展在你已打开的真实 Chrome 职位详情页读取当前可见内容并导入。'
+
+function emitDisabled() {
+  process.stdout.write(`${JSON.stringify(buildEnvelope({
+    ok: false,
+    command: 'import:boss',
+    driver: 'disabled',
+    data: {},
+    error: {
+      code: 'AUTOMATION_DISABLED',
+      message: DISABLED_MESSAGE
     },
-    body: JSON.stringify(body)
-  })
-  const data = await response.json() as { error?: string; jobId?: string; score?: number }
-  if (!response.ok) throw new Error(data.error ?? `请求失败：${response.status}`)
-  return data
+    hints: {
+      next_actions: ['在你已登录的真实 Chrome 中手动打开 BOSS 职位详情页，使用职览浏览器扩展的“读取当前页并导入”'],
+      operator_actions: ['不要自动打开或跳转职位详情页，不要使用 CDP、隐藏接口或复制的登录态；请遵守 BOSS 直聘服务协议']
+    }
+  }))}\n`)
 }
 
-async function main() {
-  const args = parseArgs()
-  if (!args.url) {
-    console.error('用法：npm run import:boss -- --url "BOSS 职位链接" --confirm true')
-    process.exit(1)
-  }
-  if (!args.confirmed) {
-    console.error('请确认你主动触发本次导入：追加 --confirm true')
-    process.exit(1)
-  }
-
-  mkdirSync(args.profile, { recursive: true })
-  const context = await chromium.launchPersistentContext(args.profile, {
-    headless: false,
-    viewport: { width: 1365, height: 900 }
-  })
-  await context.addInitScript(() => {
-    Object.assign(globalThis, { __name: (fn: unknown) => fn })
-  })
-  const page = context.pages()[0] ?? await context.newPage()
-  await page.goto(args.url, { waitUntil: 'domcontentloaded' })
-  if (args.auto) {
-    await page.waitForTimeout(3000)
-  } else {
-    console.log('请在浏览器中确认已登录 BOSS 直聘且职位详情可见，然后在终端按回车继续。')
-    await new Promise<void>((resolve) => process.stdin.once('data', () => resolve()))
-  }
-  const job = await extractJobDetail(page)
-  await context.close()
-
-  if (!job.title || !job.company || !job.description) {
-    console.error('未能从当前页面读取职位信息。请确认页面已登录、职位详情可见，然后重试。')
-    process.exit(1)
-  }
-
-  const login = await fetch(`${args.api}/api/auth/login`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ email: args.email, inviteCode: args.inviteCode })
-  })
-  const cookie = login.headers.get('set-cookie')?.split(';')[0]
-  if (!login.ok || !cookie) throw new Error('职览登录失败，请检查邮箱与邀请码')
-
-  const result = await postJson(`${args.api}/api/imports/boss`, {
-    sourceUrl: args.url,
-    title: job.title,
-    company: job.company,
-    city: job.city || '未注明',
-    salary: job.salary || '面议',
-    experience: job.experience || '未注明',
-    degree: job.degree || '未注明',
-    description: job.description,
-    skills: job.skills,
-    benefits: job.benefits,
-    recruiterName: job.recruiterName,
-    recruiterTitle: job.recruiterTitle,
-    publishStatus: job.publishStatus,
-    postedAt: job.postedAt,
-    hrActiveLabel: job.hrActiveLabel,
-    confirmed: true
-  }, cookie)
-
-  console.log(JSON.stringify({ ok: true, jobId: result.jobId, score: result.score }, null, 2))
+if (process.argv.slice(2).includes('--help')) {
+  process.stdout.write(`${HELP_TEXT}\n`)
+} else {
+  emitDisabled()
+  process.exitCode = 1
 }
-
-main().catch((error) => {
-  console.error(error instanceof Error ? error.message : error)
-  process.exit(1)
-})

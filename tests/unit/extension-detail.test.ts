@@ -5,7 +5,8 @@ type FakeElement = {
   textContent: string
   innerText: string
   hidden?: boolean
-  style?: { display?: string; visibility?: string }
+  style?: { display?: string; visibility?: string; opacity?: string }
+  parentElement?: FakeElement | null
   getAttribute: (name: string) => string | null
   querySelector: (selector: string) => FakeElement | null
 }
@@ -16,6 +17,8 @@ function fakeElement(
     hidden?: boolean
     display?: string
     visibility?: string
+    opacity?: string
+    parentElement?: FakeElement | null
     querySelector?: (selector: string) => FakeElement | null
   } = {}
 ): FakeElement {
@@ -23,7 +26,12 @@ function fakeElement(
     textContent: text,
     innerText: text,
     hidden: options.hidden,
-    style: { display: options.display, visibility: options.visibility },
+    style: {
+      display: options.display,
+      visibility: options.visibility,
+      opacity: options.opacity
+    },
+    parentElement: options.parentElement,
     getAttribute: () => null,
     querySelector: options.querySelector ?? (() => null)
   }
@@ -145,5 +153,28 @@ describe('扩展可见详情提取', () => {
     const detail = extractVisibleDetail(doc)
     expect(detail.recruiterName).toBe('李女士')
     expect(detail.recruiterTitle).toBe('HRBP')
+  })
+
+  it('扩展详情在假 DOM 中排除隐藏祖先子树中的标签与招聘者', () => {
+    const displayNoneParent = fakeElement('', { display: 'none' })
+    const visibilityHiddenParent = fakeElement('', { visibility: 'hidden' })
+    const opacityZeroParent = fakeElement('', { opacity: '0' })
+    const doc = fakeDocument({
+      '.job-detail': [fakeElement('负责前端架构与组件建设，熟悉 React 与 TypeScript。')],
+      '.job-tags .tag-all span': [
+        fakeElement('隐藏技能', { parentElement: displayNoneParent }),
+        fakeElement('React')
+      ],
+      '.job-keyword-list span': [
+        fakeElement('隐藏透明技能', { parentElement: opacityZeroParent })
+      ],
+      '.boss-name': [fakeElement('隐藏姓名', { parentElement: visibilityHiddenParent })],
+      '.boss-title': [fakeElement('隐藏职位', { parentElement: opacityZeroParent })]
+    })
+    const detail = extractVisibleDetail(doc)
+    expect(detail.skills).toEqual(['React'])
+    expect(detail.benefits).toEqual([])
+    expect(detail.recruiterName).toBe('')
+    expect(detail.recruiterTitle).toBe('')
   })
 })

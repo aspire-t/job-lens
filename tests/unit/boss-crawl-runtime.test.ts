@@ -1,9 +1,14 @@
 import { describe, expect, it, vi } from 'vitest'
 import { EXTRACT_JS, stopReasonForSignal, viewSignal } from '../../scripts/lib/boss-crawl/bridge'
+import { latchedRiskSignal, observeResponse } from '../../scripts/lib/boss-crawl/page-risk'
+import {
+  parseCompanyFilter,
+  selectBossCards
+} from '../../scripts/lib/boss-crawl/query'
 import { classifyPageState } from '../../scripts/lib/boss-crawl/risk'
 import {
   RiskStopError,
-  gotoSearchPage
+  assertNoRisk
 } from '../../scripts/lib/boss-crawl/session'
 import {
   cooldownRemainingMs,
@@ -75,78 +80,98 @@ function runVbcliCli(args: string[], env: Record<string, string> = {}) {
   }
 }
 
-function fakeNavigationPage(input: {
-  url?: string
-  response?: {
-    url: string
-    status: number
-    headers?: Record<string, string>
-    body?: unknown
-  } | null
-}) {
-  let currentUrl = input.url ?? 'about:blank'
-  const evaluate = vi.fn(async () => '前端工程师 25-40K')
-  const waitForTimeout = vi.fn(async () => undefined)
+function fakePassivePage(url: string) {
   return {
-    url: () => currentUrl,
-    goto: vi.fn(async (target: string) => {
-      currentUrl = target
-      if (!input.response) return null
-      const response = input.response
-      return {
-        url: () => response.url,
-        status: () => response.status,
-        headers: () => response.headers ?? {},
-        json: async () => response.body ?? {}
-      }
-    }),
-    waitForLoadState: vi.fn(async () => undefined),
-    waitForTimeout,
-    evaluate,
+    url: () => url,
+    evaluate: vi.fn(async () => ''),
     on: vi.fn()
   }
 }
 
+function fakeResponse(input: {
+  url: string
+  status: number
+  headers?: Record<string, string>
+  body?: unknown
+}) {
+  return {
+    url: () => input.url,
+    status: () => input.status,
+    headers: () => input.headers ?? {},
+    json: async () => input.body ?? {}
+  }
+}
+
+function evaluateExtractJs(input: { lines: string[]; companyText?: string }) {
+  const card = {
+    innerText: input.lines.join('\n'),
+    querySelector: (selector: string) => {
+      if (!input.companyText) return null
+      const selectors = ['.company-name', '[class*="company-name"]', '[class*="brand-name"]']
+      return selectors.includes(selector)
+        ? { innerText: input.companyText, textContent: input.companyText }
+        : null
+    }
+  }
+  const anchor = {
+    href: 'https://www.zhipin.com/job_detail/abcdef1234567890.html',
+    innerText: '前端工程师',
+    closest: (selector: string) => (selector === 'li' ? card : null)
+  }
+  const fakeDocument = {
+    querySelectorAll: (selector: string) =>
+      selector.includes('ul.rec-job-list') ? [anchor] : [],
+    body: { innerText: input.lines.join('\n') }
+  }
+  const fakeLocation = { href: 'https://www.zhipin.com/web/geek/jobs?query=前端' }
+  const fakePerformance = { getEntriesByType: () => [] }
+  const evaluate = new Function(
+    'document',
+    'location',
+    'performance',
+    `return ${EXTRACT_JS}`
+  ) as (
+    document: typeof fakeDocument,
+    location: typeof fakeLocation,
+    performance: typeof fakePerformance
+  ) => string
+  return JSON.parse(evaluate(fakeDocument, fakeLocation, fakePerformance)) as {
+    jobs: Array<Record<string, string>>
+    signal: { kind: string; reason: string | null }
+  }
+}
+
 describe('BOSS 采集运行时风险与冷却', () => {
-  it('Playwright 搜索导航收到 429 时停止并返回 risk_status', async () => {
-    const page = fakeNavigationPage({
-      response: {
-        url: 'https://www.zhipin.com/web/geek/jobs?query=前端',
-        status: 429
-      }
-    })
-    await expect(gotoSearchPage(page as never, '前端', '上海')).rejects.toMatchObject({
-      code: 'RISK_DETECTED',
+  it('被动观察到 429 响应时停止并返回 risk_status', async () => {
+    const page = fakePassivePage('https://www.zhipin.com/web/geek/jobs?query=前端')
+    await observeResponse(page as never, fakeResponse({
+      url: 'https://www.zhipin.com/web/geek/jobs?query=前端',
+      status: 429
+    }) as never)
+    expect(await latchedRiskSignal(page as never)).toMatchObject({
+      kind: 'risk',
       reason: 'risk_status'
     })
   })
 
-  it('Playwright 被动观察到接口 code=37 时停止', async () => {
-    const page = fakeNavigationPage({
-      response: {
-        url: 'https://www.zhipin.com/wapi/zpgeek/search/joblist.json?query=前端',
-        status: 200,
-        headers: { 'content-type': 'application/json' },
-        body: { code: 37, message: '访问频繁' }
-      }
-    })
-    await expect(gotoSearchPage(page as never, '前端', '上海')).rejects.toMatchObject({
-      code: 'RISK_DETECTED',
+  it('被动观察到接口 code=37 时停止', async () => {
+    const page = fakePassivePage('https://www.zhipin.com/web/geek/jobs?query=前端')
+    await observeResponse(page as never, fakeResponse({
+      url: 'https://www.zhipin.com/wapi/zpgeek/search/joblist.json?query=前端',
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+      body: { code: 37, message: '访问频繁' }
+    }) as never)
+    expect(await latchedRiskSignal(page as never)).toMatchObject({
+      kind: 'risk',
       reason: 'risk_code'
     })
   })
 
   it('观察到安全验证 URL 时立即停止而不是等待跳过', async () => {
     const securityUrl = 'https://www.zhipin.com/web/user/safety-check?_security_check=1'
-    const page = fakeNavigationPage({
-      url: securityUrl,
-      response: {
-        url: securityUrl,
-        status: 200
-      }
-    })
-    await expect(gotoSearchPage(page as never, '前端', '上海')).rejects.toBeInstanceOf(RiskStopError)
-    expect(page.waitForTimeout).not.toHaveBeenCalled()
+    const page = fakePassivePage(securityUrl)
+    await expect(assertNoRisk(page as never)).rejects.toBeInstanceOf(RiskStopError)
   })
 
   it('非 resume 启动也会读取并阻止已持久化的冷却', () => {
@@ -327,6 +352,89 @@ describe('BOSS 采集运行时风险与冷却', () => {
     expect(stdout).toContain('--company')
     expect(stdout).toContain('--industry')
     expect(stdout).not.toContain('INVALID_FILTER')
+  })
+
+  it('vbcli CLI 拒绝超过 30 的 limit 与 daily-limit 且不写状态', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'joblens-vbcli-limit-'))
+    try {
+      const baseArgs = [
+        '--keyword', '前端工程师',
+        '--city', '上海',
+        '--confirm', 'true',
+        '--state-dir', dir,
+        '--vbcli', join(dir, 'missing-vbcli')
+      ]
+      for (const [flag, value] of [['--limit', '31'], ['--daily-limit', '31']] as const) {
+        const cli = resolve(process.cwd(), 'scripts/boss-vbcli-crawl.ts')
+        const tsx = resolve(process.cwd(), 'node_modules/.bin/tsx')
+        let stdout = ''
+        let exitCode = 0
+        try {
+          stdout = execFileSync(tsx, [cli, ...baseArgs, flag, value], {
+            encoding: 'utf8',
+            timeout: 30000
+          })
+        } catch (error) {
+          const failure = error as { status?: number; stdout?: string }
+          exitCode = failure.status ?? 1
+          stdout = failure.stdout ?? ''
+        }
+        expect(exitCode).toBe(1)
+        const envelope = JSON.parse(stdout.trim()) as {
+          ok: boolean
+          error: { code: string; message: string } | null
+        }
+        expect(envelope.ok).toBe(false)
+        expect(envelope.error?.code).toBe('LIMIT_EXCEEDED')
+        expect(envelope.error?.message).toContain('30')
+        expect(readdirSync(dir)).toEqual([])
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('EXTRACT_JS 优先读取公司专属节点而不是位置行，并可用于公司过滤', () => {
+    const payload = evaluateExtractJs({
+      lines: ['前端工程师', '20-30K', '上海·浦东新区', '3-5年', '本科', '城市误判行'],
+      companyText: '字节跳动'
+    })
+    expect(payload.jobs).toHaveLength(1)
+    expect(payload.jobs[0].company).toBe('字节跳动')
+    expect(payload.jobs[0].city).toBe('上海')
+    const matched = selectBossCards({
+      jobs: payload.jobs as Array<{ sourceUrl: string; company?: string }>,
+      companyFilters: parseCompanyFilter('字节跳动'),
+      isProcessed: () => false,
+      collectedKeys: []
+    })
+    expect(matched.selected).toHaveLength(1)
+    expect(matched.filteredOut).toBe(0)
+    const mismatched = selectBossCards({
+      jobs: payload.jobs as Array<{ sourceUrl: string; company?: string }>,
+      companyFilters: parseCompanyFilter('上海'),
+      isProcessed: () => false,
+      collectedKeys: []
+    })
+    expect(mismatched.selected).toHaveLength(0)
+    expect(mismatched.filteredOut).toBe(1)
+  })
+
+  it('EXTRACT_JS 无公司专属节点时回退不会选中城市/薪资/经验/学历行', () => {
+    const payload = evaluateExtractJs({
+      lines: ['前端工程师', '20-30K', '上海·浦东新区', '3-5年', '本科', '字节跳动', '互联网', '1000-9999人']
+    })
+    expect(payload.jobs).toHaveLength(1)
+    expect(payload.jobs[0].company).toBe('字节跳动')
+    expect(payload.jobs[0].city).toBe('上海')
+    const matched = selectBossCards({
+      jobs: payload.jobs as Array<{ sourceUrl: string; company?: string }>,
+      companyFilters: parseCompanyFilter('字节跳动'),
+      isProcessed: () => false,
+      collectedKeys: []
+    })
+    expect(matched.selected).toHaveLength(1)
+    expect(matched.filteredOut).toBe(0)
   })
 
   it('vbcli CLI 风险停止路径包含 summary、filters、company 与 remaining_quota', () => {

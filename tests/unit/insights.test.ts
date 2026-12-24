@@ -185,6 +185,24 @@ describe('job insights', () => {
     expect(insights.salaryAverage).toBeCloseTo(15)
   })
 
+  it('merges versioned skill names with canonical preset skills', () => {
+    const insights = computeJobInsights([
+      {
+        title: '前端工程师',
+        company: '星环科技',
+        city: '上海',
+        description: '熟悉 React 与 TypeScript',
+        skills: ['React 18', 'React18', 'Vue3', 'TypeScript5']
+      }
+    ])
+
+    expect(insights.skills).toEqual([
+      { label: 'React', count: 1 },
+      { label: 'TypeScript', count: 1 },
+      { label: 'Vue', count: 1 }
+    ])
+  })
+
   it('caps distributions at top 10', () => {
     const jobs: InsightJob[] = Array.from({ length: 12 }, (_, index) => ({
       title: `岗位${index + 1}`,

@@ -20,6 +20,20 @@ const NOISE_LABELS = new Set([
   '工商信息'
 ])
 
+// 未知/占位文案对列表项与可选文本都按缺失处理，避免重复导入时覆盖已有已知值。
+const PLACEHOLDER_LABELS = new Set([
+  '未知',
+  '未注明',
+  '暂无',
+  '暂无数据',
+  '暂无信息',
+  '未填写'
+])
+
+function isNoiseOrPlaceholder(value: string) {
+  return NOISE_LABELS.has(value) || PLACEHOLDER_LABELS.has(value)
+}
+
 function positiveLimit(value: number | undefined, fallback: number) {
   if (value === undefined || !Number.isFinite(value)) return fallback
   return Math.max(0, Math.trunc(value))
@@ -43,9 +57,9 @@ export function normalizeStringList(
   for (const value of values) {
     if (typeof value !== 'string') continue
     const cleaned = cleanText(value)
-    if (!cleaned || NOISE_LABELS.has(cleaned)) continue
+    if (!cleaned || isNoiseOrPlaceholder(cleaned)) continue
     const truncated = cleaned.slice(0, maxLength)
-    if (!truncated || seen.has(truncated)) continue
+    if (!truncated || isNoiseOrPlaceholder(truncated) || seen.has(truncated)) continue
     seen.add(truncated)
     result.push(truncated)
     if (result.length >= maxItems) break
@@ -72,8 +86,10 @@ export function parseStoredList(value: string | null | undefined): string[] {
 export function normalizeOptionalText(value: unknown, maxLength = DEFAULT_TEXT_MAX_LENGTH): string | null {
   if (typeof value !== 'string') return null
   const cleaned = cleanText(value)
-  if (!cleaned) return null
+  if (!cleaned || isNoiseOrPlaceholder(cleaned)) return null
   const limit = positiveLimit(maxLength, DEFAULT_TEXT_MAX_LENGTH)
   if (limit === 0) return null
-  return cleaned.slice(0, limit)
+  const truncated = cleaned.slice(0, limit)
+  if (!truncated || isNoiseOrPlaceholder(truncated)) return null
+  return truncated
 }

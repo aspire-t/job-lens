@@ -19,6 +19,17 @@ describe('岗位可见字段工具', () => {
     expect(normalizeStringList('React')).toEqual([])
   })
 
+  it('将未知、占位文案与招聘者噪声归一化为缺失，但不过滤正常值', () => {
+    for (const placeholder of ['未知', '未注明', '暂无', '暂无数据', ' 未知 ', '招聘者']) {
+      expect(normalizeStringList([placeholder, 'React'])).toEqual(['React'])
+      expect(normalizeOptionalText(placeholder)).toBeNull()
+    }
+    expect(normalizeStringList(['五险一金', '招聘者', '暂无'])).toEqual(['五险一金'])
+    expect(normalizeOptionalText('招聘经理')).toBe('招聘经理')
+    expect(normalizeOptionalText('王经理')).toBe('王经理')
+    expect(normalizeStringList(['数据结构', '数据分析'])).toEqual(['数据结构', '数据分析'])
+  })
+
   it('序列化与解析存储列表', () => {
     expect(serializeStoredList([])).toBeNull()
     expect(serializeStoredList(undefined)).toBeNull()

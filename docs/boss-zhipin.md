@@ -12,10 +12,10 @@ BOSS 直聘没有面向第三方的公开职位搜索与详情批量导出 API�
 
 支持：
 
-- 单条职位详情页导入：用户主动打开详情页并确认后导入。
-- 关键词 + 城市搜索结果批量采集：用户在本机已登录浏览器中主动触发，读取当前搜索结果页可见岗位卡片；单批最多 30 条。
-- 本机持久化 Profile：登录态只留在用户本机，不上传服务端。
-- 每日配额、带随机抖动的节流停顿（每次等待不少于 1 秒）、断点续跑、风险停止与 30 分钟冷却。
+- 单条职位详情页导入：用户在真实 Chrome 中主动打开详情页，通过浏览器扩展确认后导入当前可见 DOM（`npm run import:boss` 已禁用并返回 `AUTOMATION_DISABLED`）。
+- 关键词 + 城市搜索结果批量采集：用户通过 `npm run crawl:boss:vbcli`（vagent-bridge 驱动真实 Chrome）主动触发，读取当前搜索结果页可见岗位卡片；单批最多 30 条（`npm run crawl:boss` 已禁用并返回 `AUTOMATION_DISABLED`）。
+- 真实 Chrome 登录态只留在用户本机，不上传服务端，不复制登录态。
+- 每日配额（默认与硬上限均为 30 条，跨查询全局共享）、带随机抖动的节流停顿（每次等待不少于 1 秒）、断点续跑、风险停止与 30 分钟全局冷却。
 - 单条职位标题、公司、城市、薪资、经验、学历、JD 提取。
 - 支持 BOSS 城市名称/9 位城市代码解析，以及规模、融资阶段、薪资、经验、学历、行业筛选项（中文标签或数字代码）。
 - 支持本地公司名过滤（逗号/全角逗号/顿号分隔、不区分大小写部分匹配，不产生额外 BOSS 请求）。
@@ -35,29 +35,19 @@ BOSS 直聘没有面向第三方的公开职位搜索与详情批量导出 API�
 
 ## 3. 使用方式
 
-### 3.1 单条详情页导入
+### 3.1 单条详情页导入（浏览器扩展）
 
-```bash
-npm run import:boss -- --url "https://www.zhipin.com/job_detail/xxxx.html" --confirm true
-```
+`npm run import:boss` 的 Playwright 入口会在独立 Profile 中自动打开/导航职位详情页，违反“不自动打开详情页、只读取用户已打开的真实 Chrome 可见页面”的合规要求，因此已禁用：执行时立即输出结构化 JSON 失败信封（错误码 `AUTOMATION_DISABLED`），不启动浏览器、不导航、不发起网络请求、不创建 Profile 目录。`npm run import:boss -- --help` 仍可查看说明。
 
-可选参数：
+合规方式是在你已登录的真实 Chrome 中手动打开 BOSS 职位详情页，使用职览浏览器扩展（`extension/`，详见 `extension/README.md`）的“读取当前页并导入”：
 
-```bash
-npm run import:boss -- \
-  --url "https://www.zhipin.com/job_detail/xxxx.html" \
-  --profile "./.boss-profile" \
-  --api "http://127.0.0.1:3000" \
-  --email "demo@joblens.local" \
-  --invite "JOBLENS-INVITE-2026" \
-  --confirm true
-```
+1. 在真实 Chrome 中手动打开目标 BOSS 职位详情页并确认职位信息可见；
+2. 点击职览扩展图标并执行“读取当前页并导入”；
+3. 扩展只读取当前已打开详情页的可见 DOM：标题、公司、城市、薪资、经验、学历与 JD，以及 `skills`、`benefits`、`recruiterName`、`recruiterTitle`，不会自动打开或访问其他详情页。
 
-该命令只读取你已打开并确认的当前可见详情页：除标题、公司、城市、薪资、经验、学历与 JD 外，还会从可见 DOM 提取 `skills`、`benefits`、`recruiterName`、`recruiterTitle`；不会自动打开或访问其他详情页。
+### 3.2 关键词搜索批量采集（vagent-bridge 驱动真实 Chrome）
 
-### 3.2 关键词搜索批量采集（推荐：vagent-bridge 驱动真实 Chrome）
-
-Playwright 启动的浏览器带自动化特征，BOSS 服务端会触发 `code=37` 安全校验并跳到扫码页，因此 `crawl:boss` 在本机往往不可用。推荐用 `vagent-bridge`（真实 Chrome 扩展 + `vbcli`）驱动你已登录的浏览器，只读取当前可见搜索结果：
+旧的 Playwright 入口 `npm run crawl:boss` 会自动启动浏览器并导航/打开详情页，现已禁用并返回 `AUTOMATION_DISABLED`，不会启动浏览器或写入断点。合规方式是使用 `vagent-bridge`（真实 Chrome 扩展 + `vbcli`）驱动你已登录的真实 Chrome，只读取当前可见搜索结果：
 
 前置条件：真实 Chrome 已登录 BOSS 直聘，且 `vagent-bridge` 扩展已连接（`vbcli status` 显示 `ready`）。
 
@@ -113,61 +103,35 @@ npm run crawl:boss:vbcli -- \
 
 `skipped_existing` 与 `filtered_out` 按每轮当前展示的卡片累计统计；由于滚动加载后的 DOM 可能包含之前轮次的累计卡片，同一卡片可能在多轮被重复看到并重复计数。
 
-单批提交上限 30 条，默认每日配额 30 条，带断点续跑（`--resume true`）、风险停止与统一 JSON 信封输出。`--throttle` 最小 1000 毫秒，实际等待会带随机抖动且不低于 1 秒；触发风控后会写入 30 分钟冷却并拒绝立即续跑。批量搜索采集只读取当前可见搜索页的卡片 DOM 文本，不自动打开详情页、不调用隐藏详情接口；详情增强字段只在用户已主动打开详情页并通过详情导入或扩展读取时从可见 DOM 获取。薪资因 BOSS 字体加密，采集时兜底为「面议」，不尝试破解字体。新鲜度字段同样只来自可见卡片文本与随后的可见详情页。
+单批提交上限 30 条、默认与硬上限每日配额均为 30 条：`--limit` 与 `--daily-limit` 只接受 1-30，超过 30 会在启动浏览器、读取状态或消耗配额前以 `LIMIT_EXCEEDED` 拒绝，不会产生超过 30 的有效上限或配额。带断点续跑（`--resume true`）、风险停止与统一 JSON 信封输出。`--throttle` 最小 1000 毫秒，实际等待会带随机抖动且不低于 1 秒；触发风控后会写入 30 分钟全局冷却并拒绝立即续跑（即使更换关键词或城市）。当日已用配额与冷却跨重启、跨关键词/城市/筛选全局共享。批量搜索采集只读取当前可见搜索页的卡片 DOM 文本，不自动打开详情页、不调用隐藏详情接口；详情增强字段只在用户已主动打开详情页并通过扩展读取时从可见 DOM 获取。薪资因 BOSS 字体加密，采集时兜底为「面议」，不尝试破解字体。新鲜度字段只来自可见卡片文本。
 
-### 3.3 关键词搜索批量采集（Playwright 驱动，实验性）
+### 3.3 关键词搜索批量采集（Playwright 驱动，已禁用）
 
-先确认本机浏览器已登录 BOSS，然后执行：
+`npm run crawl:boss` 原先会启动独立 Playwright Profile 并自动导航/打开详情页，已不符合合规边界，现予禁用：
 
-```bash
-npm run crawl:boss -- --keyword "前端工程师" --city "上海" --limit 10 --confirm true
-```
+- 任意执行（含 `--login true`）都会立即返回结构化 JSON 失败信封，错误码 `AUTOMATION_DISABLED`，不启动浏览器、不导航、不发起网络请求、不创建 Profile 或状态目录；
+- 提示信息与 `--help` 都会指向合规入口 `npm run crawl:boss:vbcli`；
+- 需要登录真实 Chrome 时，请直接在真实 Chrome 中手动登录 BOSS 直聘，再使用 `npm run crawl:boss:vbcli`。
 
-常用参数：
+## 4. 本地状态与断点
 
-```bash
-npm run crawl:boss -- \
-  --keyword "前端工程师" \
-  --city "上海" \
-  --city-code "101020100" \
-  --limit 10 \
-  --pages 3 \
-  --throttle 4000 \
-  --daily-limit 30 \
-  --profile "./.boss-crawl-profile" \
-  --state-dir "./.boss-crawl" \
-  --api "http://127.0.0.1:3000" \
-  --email "demo@joblens.local" \
-  --invite "JOBLENS-INVITE-2026" \
-  --confirm true
-```
-
-断点续跑：
-
-```bash
-npm run crawl:boss -- --keyword "前端工程师" --city "上海" --limit 10 --resume true --confirm true
-```
-
-`--confirm true` 是必填项。`--city-code` 可选；若 BOSS 搜索页不识别中文城市，可传入平台使用的城市代码。`--throttle` 最小 1000 毫秒（默认 4000），每次页间、岗位间与断点回放等待都使用随机抖动且不少于 1 秒；触发风控后写入 30 分钟冷却。只读取当前可见页面，不调用隐藏详情接口；新鲜度字段只来自可见文本，真实发布日期缺失时 `postedAt` 保持 `null`。
-
-## 4. 本地 Profile 与断点
-
-- `--profile` 指定本机浏览器数据目录，默认 `./.boss-crawl-profile`。
-- `--state-dir` 指定断点目录，默认 `./.boss-crawl`，只保存关键词、城市、页码、已处理链接、失败项、当日计数，以及风控冷却信息 `cooldownUntil` / `lastRisk`，不保存 Cookie、Token、简历或 JD 原文。
-- 状态文件路径仍按 `keyword|city` 计算（SHA-256 前 12 位），不包含筛选参数或 `--company`，因此调整筛选项或公司过滤不会生成独立状态文件来绕过每日配额。
-- 两个目录均不应提交到 Git，也不要分享其中的登录态。
+- `npm run crawl:boss:vbcli` 不启动独立 Playwright Profile，而是复用你在真实 Chrome 中已登录的会话；禁用的 `import:boss` / `crawl:boss` 不再创建 `.boss-profile` 或 `.boss-crawl-profile`。
+- `--state-dir` 指定状态目录，默认 `./.boss-crawl`，不保存 Cookie、Token、简历或 JD 原文。
+- 查询进度文件路径按 `keyword|city` 计算（SHA-256 前 12 位），只保存关键词、城市、页码、已处理链接与失败项，不包含筛选参数或 `--company`；`--resume true` 仅在相同关键词/城市续跑该查询进度。
+- 当日已用配额与风控冷却/风险锁存分离到同一状态目录的全局文件 `boss-crawl-global.json`，跨重启、跨关键词/城市/筛选共享，仅在日期变化时归零已用配额；因此更换关键词、城市或筛选无法绕过每日 30 条配额或 30 分钟冷却。
+- 状态目录不应提交到 Git，也不要分享其中的本机运行记录。
 
 ## 5. 数据边界
 
 - 服务端不访问 BOSS 直聘。
 - 服务端不保存 BOSS Cookie、Token 或登录态。
-- 浏览器自动化只在用户本机运行，且必须显式传入 `--confirm true`。
+- 浏览器自动化只在用户本机运行，且必须显式传入 `--confirm true`；`npm run import:boss` 与 `npm run crawl:boss` 的 Playwright 自动打开/导航入口已禁用并返回 `AUTOMATION_DISABLED`。
 - 只读取当前可见页面的卡片与详情文本，不调用隐藏详情接口，不破解字体加密；薪资无法读取时使用「面议」。
-- 详情增强字段仅来自用户当前已打开的可见详情页 DOM，不自动打开详情页；批量搜索采集只读当前可见卡片，不访问隐藏详情接口，也不使用 CDP、鼠标/反检测模拟或登录态复制。
-- `skills` / `benefits`：各最多 30 项、每项最多 40 字符，去除空白、噪声标签（如“竞争力分析”“安全提示”等）并去重后，以 JSON 字符串数组形式保存；常见福利词归入 `benefits`，其余归入 `skills`。
-- `recruiterName` / `recruiterTitle`：仅从可见招聘者区域提取，每项最多 50 字符，过滤活跃状态文案与噪声标签。
+- 详情增强字段仅来自用户当前已打开的可见详情页 DOM，不自动打开详情页；可见性判断会排除祖先/自身 `hidden`、`aria-hidden="true"`、`display:none`、`visibility:hidden/collapse`、`opacity:0` 的隐藏子树，不读取隐藏子树文本。批量搜索采集只读当前可见卡片，不访问隐藏详情接口，也不使用 CDP、鼠标/反检测模拟或登录态复制。
+- `skills` / `benefits`：各最多 30 项、每项最多 40 字符，去除空白、噪声标签（如“竞争力分析”“安全提示”等）与未知占位（如“未知”“未注明”“暂无”“招聘者”）并去重后，以 JSON 字符串数组形式保存；常见福利词归入 `benefits`，其余归入 `skills`。
+- `recruiterName` / `recruiterTitle`：仅从可见招聘者区域提取，每项最多 50 字符，过滤活跃状态文案、未知占位与噪声标签。
 - 详情 `description` 取当前可见页面的“职位描述”主体区块，并在行边界截断“竞争力分析”“BOSS 安全提示/安全提示/求职安全提示”等页脚标记；仅在无法定位“职位描述”区块时回退到可见详情区域或正文文本。
-- 缺失或空白的详情字段不阻断导入；重复导入时不会用空值清空已入库的 `skills`、`benefits`、`recruiterName`、`recruiterTitle`。
+- 缺失、空白或未知占位的详情字段不阻断导入；重复导入时不会用空值/未知占位清空已入库的 `skills`、`benefits`、`recruiterName`、`recruiterTitle`。
 - 新鲜度字段属于平台页面可见元数据：`publishStatus` 只根据可见文案映射为 `new`（一周内发布）、`recruiting`（招聘中）或 `unknown`；`hrActiveLabel` 只保留可见活跃文案；`postedAt` 仅在页面明确给出真实日期时填写，否则为 `null`。不根据首次发现时间推算或伪造发布时间。
 - 批量任务串行执行，单批不超过 30 条，默认每日配额 30 条，页间、岗位间与批次间等待使用抖动节流且不少于 1 秒。
 - 统一页面状态识别：风险（风险 URL、403/429、`code=37` 或风险文案）、登录墙、无结果、页面改版（0 张岗位卡片）分别返回 `RISK_DETECTED`、`LOGIN_REQUIRED`、`NO_RESULTS`、`PAGE_CHANGED`，不把页面改版误判为风险。
@@ -180,12 +144,14 @@ npm run crawl:boss -- --keyword "前端工程师" --city "上海" --limit 10 --r
 
 脚本按错误码区分处理：
 
-- `RISK_DETECTED`：确认本机浏览器无安全验证提示，等待 30 分钟冷却结束后手动完成平台验证，再使用 `--resume true` 续跑；不要尝试绕过平台风控。
-- `COOLDOWN_ACTIVE`：冷却尚未结束，等待后再试；不要删除或修改断点文件以绕过冷却。
+- `AUTOMATION_DISABLED`：`npm run import:boss` / `npm run crawl:boss` 的 Playwright 自动打开/导航入口已禁用；单条详情请使用浏览器扩展在你已打开的详情页导入，批量搜索请使用 `npm run crawl:boss:vbcli`。
+- `LIMIT_EXCEEDED`：`--limit` 或 `--daily-limit` 超过 30；限制在 1-30 后重试，该错误会在启动浏览器、读取状态或消耗配额前返回。
+- `RISK_DETECTED`：确认真实 Chrome 无安全验证提示，等待 30 分钟全局冷却结束后手动完成平台验证，再重试（`vbcli` 可对同一查询使用 `--resume true` 续跑查询进度）；不要尝试绕过平台风控。
+- `COOLDOWN_ACTIVE`：冷却尚未结束（跨关键词/城市同样生效），等待后再试；不要删除或修改状态目录以绕过冷却。
 - `LOGIN_REQUIRED`：先在真实 Chrome 手动登录 BOSS，再重新采集。
 - `NO_RESULTS`：检查关键词或城市（城市需为 BOSS 支持的名称或 9 位城市代码）。
-- `PAGE_CHANGED`：确认搜索页确实展示了目标岗位卡片；若页面结构改版，需要更新 `scripts/lib/boss-crawl/selectors.ts` 中的选择器。
-- “未能从当前页面读取职位信息”或“字段不足”：确认详情页已正常打开且岗位信息可见，不要尝试隐藏接口或绕过限制。
+- `PAGE_CHANGED`：确认搜索页确实展示了目标岗位卡片；若页面结构改版，需要更新 `scripts/lib/boss-crawl/bridge.ts` 或 `scripts/lib/boss-crawl/selectors.ts` 中的选择器。
+- 详情字段不足：确认当前已打开的详情页岗位信息可见，不要尝试隐藏接口或绕过限制。
 - `INVALID_FILTER`：检查 `--scale` / `--stage` / `--salary` / `--experience` / `--degree` / `--industry` 是否为上表支持的中文标签或数字代码；该错误会在启动浏览器、读取状态或消耗配额前返回。
 
 ## 7. 本地岗位洞察与求职提示词

@@ -205,6 +205,14 @@ export function selectBossCards<T extends BossCardCandidate>(input: {
 
 export type BossCliFilters = Partial<Record<BossFilterKey, string>>
 
+export const MAX_BOSS_CRAWL_LIMIT = 30
+
+export function resolveEffectiveBossLimit(limit: number, quota: number): number {
+  const normalizedLimit = Number.isFinite(limit) ? Math.max(0, Math.round(limit)) : 0
+  const normalizedQuota = Number.isFinite(quota) ? Math.max(0, Math.round(quota)) : 0
+  return Math.min(MAX_BOSS_CRAWL_LIMIT, normalizedLimit, normalizedQuota)
+}
+
 export type BossCliArgs = {
   keyword: string
   city: string
@@ -250,6 +258,16 @@ export function parseBossCliArgs(
     const parsed = Number(value ?? fallback)
     return Number.isFinite(parsed) ? Math.min(max, Math.max(min, Math.round(parsed))) : fallback
   }
+  const boundedLimit = (key: 'limit' | 'daily-limit', value: string | undefined, fallback: number) => {
+    if (value === undefined) return fallback
+    const parsed = Number(value)
+    if (!Number.isFinite(parsed)) return fallback
+    const rounded = Math.round(parsed)
+    if (rounded > MAX_BOSS_CRAWL_LIMIT) {
+      throw new Error(`LIMIT_EXCEEDED:${key}:${value}`)
+    }
+    return Math.min(MAX_BOSS_CRAWL_LIMIT, Math.max(1, rounded))
+  }
   const filters: BossCliFilters = {}
   const help = params.get('help') === 'true'
   if (!help) {
@@ -264,9 +282,9 @@ export function parseBossCliArgs(
     keyword: params.get('keyword') ?? '',
     city: params.get('city') ?? '全国',
     pages: clamp(params.get('pages'), 8, 1, 20),
-    limit: clamp(params.get('limit'), 60, 1, 200),
+    limit: boundedLimit('limit', params.get('limit'), MAX_BOSS_CRAWL_LIMIT),
     throttle: clamp(params.get('throttle'), 3000, 1000, 30000),
-    dailyLimit: clamp(params.get('daily-limit'), 30, 1, 200),
+    dailyLimit: boundedLimit('daily-limit', params.get('daily-limit'), MAX_BOSS_CRAWL_LIMIT),
     confirm: params.get('confirm') ?? '',
     api: params.get('api') ?? 'http://127.0.0.1:3000',
     email: params.get('email') ?? 'demo@joblens.local',

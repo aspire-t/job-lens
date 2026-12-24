@@ -51,6 +51,7 @@ import {
   markProcessed,
   markRisk,
   remainingQuota,
+  resolveCrawlState,
   saveState,
   statePath
 } from '../../scripts/lib/boss-crawl/state'
@@ -400,6 +401,100 @@ describe('BOSS 采集器', () => {
       expect(loaded?.processedKeys).toEqual(['a', 'b'])
       expect(isProcessed(loaded!, 'a')).toBe(true)
       expect(remainingQuota(loaded!, 30)).toBe(28)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('重启后保留当日已用配额，并区分续跑与重置进度', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'joblens-crawl-restart-'))
+    try {
+      const path = statePath(dir, '前端工程师', '上海')
+      const state = createState('前端工程师', '上海', 10, 30)
+      markProcessed(state, ['a', 'b', 'c', 'd', 'e'], 5)
+      saveState(path, state)
+
+      const restarted = resolveCrawlState({
+        stateFile: path,
+        keyword: '前端工程师',
+        city: '上海',
+        limit: 10,
+        dailyLimit: 30,
+        resume: false
+      })
+      expect(restarted.state.daily.count).toBe(5)
+      expect(remainingQuota(restarted.state, 30)).toBe(25)
+      expect(restarted.state.processedKeys).toEqual([])
+      expect(restarted.state.pageCursor).toBe(1)
+
+      const resumed = resolveCrawlState({
+        stateFile: path,
+        keyword: '前端工程师',
+        city: '上海',
+        limit: 10,
+        dailyLimit: 30,
+        resume: true
+      })
+      expect(resumed.state.daily.count).toBe(5)
+      expect(resumed.state.processedKeys).toEqual(['a', 'b', 'c', 'd', 'e'])
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('切换关键词或城市仍共享当日配额与全局风控冷却，但进度独立', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'joblens-crawl-global-'))
+    try {
+      const now = new Date('2026-12-24T10:00:00.000Z')
+      const firstPath = statePath(dir, '前端工程师', '上海')
+      const secondPath = statePath(dir, '后端工程师', '北京')
+      expect(secondPath).not.toBe(firstPath)
+
+      const first = createState('前端工程师', '上海', 10, 30)
+      markProcessed(first, ['a', 'b', 'c', 'd'], 4)
+      markRisk(first, 'RISK_DETECTED', '检测到安全验证', now)
+      saveState(firstPath, first)
+
+      const other = resolveCrawlState({
+        stateFile: secondPath,
+        keyword: '后端工程师',
+        city: '北京',
+        limit: 10,
+        dailyLimit: 30,
+        resume: false,
+        now: new Date(now.getTime() + 60_000)
+      })
+      expect(other.cooldownMs).toBeGreaterThan(0)
+      expect(other.state.cooldownUntil).toBe('2026-12-24T10:30:00.000Z')
+      expect(other.state.daily.count).toBe(4)
+      expect(remainingQuota(other.state, 30)).toBe(26)
+      expect(other.state.processedKeys).toEqual([])
+      expect(other.state.keyword).toBe('后端工程师')
+      expect(other.state.city).toBe('北京')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('跨日期后全局每日配额自动归零', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'joblens-crawl-rollover-'))
+    try {
+      const path = statePath(dir, '前端工程师', '上海')
+      const state = createState('前端工程师', '上海', 10, 30)
+      state.daily = { date: '2020-01-01', count: 9 }
+      saveState(path, state)
+
+      const resolved = resolveCrawlState({
+        stateFile: path,
+        keyword: '前端工程师',
+        city: '上海',
+        limit: 10,
+        dailyLimit: 30,
+        resume: false
+      })
+      expect(resolved.state.daily.count).toBe(0)
+      expect(remainingQuota(resolved.state, 30)).toBe(30)
+      expect(resolved.state.daily.date).not.toBe('2020-01-01')
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }

@@ -277,6 +277,56 @@ describe('BOSS 导入服务', () => {
       recruiterTitle: 'HRBP'
     })
   })
+
+  it('重复导入时未知/占位新字段不会覆盖已有已知值', async () => {
+    let stored: Record<string, unknown> = {
+      id: 'existing',
+      skills: JSON.stringify(['React']),
+      benefits: JSON.stringify(['五险一金']),
+      recruiterName: '王经理',
+      recruiterTitle: '招聘经理'
+    }
+    const persistExisting = async ({ update }: { update: Record<string, unknown> }) => {
+      stored = { ...stored, ...update }
+      return { id: 'existing' }
+    }
+
+    mocks.findUnique.mockResolvedValueOnce(stored)
+    mocks.jobUpsert.mockImplementationOnce(persistExisting)
+    await importBossJobs('user-1', [{
+      ...items[0],
+      skills: ['未知', '招聘者', '暂无'],
+      benefits: ['未注明', '暂无数据'],
+      recruiterName: '未知',
+      recruiterTitle: '招聘者'
+    }])
+    expect(mocks.jobUpsert.mock.calls[0][0].update).not.toHaveProperty('skills')
+    expect(mocks.jobUpsert.mock.calls[0][0].update).not.toHaveProperty('benefits')
+    expect(mocks.jobUpsert.mock.calls[0][0].update).not.toHaveProperty('recruiterName')
+    expect(mocks.jobUpsert.mock.calls[0][0].update).not.toHaveProperty('recruiterTitle')
+    expect(stored).toMatchObject({
+      skills: JSON.stringify(['React']),
+      benefits: JSON.stringify(['五险一金']),
+      recruiterName: '王经理',
+      recruiterTitle: '招聘经理'
+    })
+
+    mocks.findUnique.mockResolvedValueOnce(stored)
+    mocks.jobUpsert.mockImplementationOnce(persistExisting)
+    await importBossJobs('user-1', [{
+      ...items[0],
+      skills: ['未知', 'TypeScript'],
+      benefits: ['暂无', '补充医疗'],
+      recruiterName: '李经理',
+      recruiterTitle: 'HRBP'
+    }])
+    expect(mocks.jobUpsert.mock.calls[1][0].update).toMatchObject({
+      skills: JSON.stringify(['TypeScript']),
+      benefits: JSON.stringify(['补充医疗']),
+      recruiterName: '李经理',
+      recruiterTitle: 'HRBP'
+    })
+  })
 })
 
 describe('BOSS 导入字段校验', () => {

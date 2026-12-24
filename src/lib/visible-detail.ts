@@ -61,27 +61,129 @@ export function extractVisibleDetailData(doc: Document = document): VisibleDetai
     '[class*="job-boss"] [class*="title"]'
   ]
 
-  const isVisible = (el: Element | null): boolean => {
-    if (!el) return false
+  const getComputed = (node: Element): CSSStyleDeclaration | null => {
+    try {
+      if (doc.defaultView && typeof doc.defaultView.getComputedStyle === 'function') {
+        return doc.defaultView.getComputedStyle(node) || null
+      }
+    } catch {
+      // ignore fake nodes or detached globals
+    }
+    try {
+      const ownerView = (node as unknown as { ownerDocument?: Document | null }).ownerDocument?.defaultView
+      if (ownerView && typeof ownerView.getComputedStyle === 'function') {
+        return ownerView.getComputedStyle(node) || null
+      }
+    } catch {
+      // ignore inaccessible ownerDocument
+    }
+    return null
+  }
+
+  const isZeroOpacity = (value: string | null | undefined): boolean => {
+    if (!value) return false
+    const parsed = Number(String(value).trim())
+    return Number.isFinite(parsed) && parsed <= 0
+  }
+
+  const isElementHidden = (el: Element): boolean => {
     const html = el as HTMLElement
-    if (html.hidden) return false
+    if (html.hidden) return true
     try {
       if (typeof el.getAttribute === 'function') {
-        if (el.getAttribute('hidden') !== null) return false
-        if (el.getAttribute('aria-hidden') === 'true') return false
+        if (el.getAttribute('hidden') !== null) return true
+        if (el.getAttribute('aria-hidden') === 'true') return true
       }
     } catch {
       // ignore fake nodes without getAttribute
     }
     const style = html.style
     if (style) {
-      if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') return false
+      if (style.display === 'none') return true
+      if (style.visibility === 'hidden' || style.visibility === 'collapse') return true
+      if (isZeroOpacity(style.opacity)) return true
+    }
+    const computed = getComputed(el)
+    if (computed) {
+      if (computed.display === 'none') return true
+      if (computed.visibility === 'hidden' || computed.visibility === 'collapse') return true
+      if (isZeroOpacity(computed.opacity)) return true
+    }
+    return false
+  }
+
+  const parentOf = (el: Element): Element | null => {
+    const candidate = el as unknown as { parentElement?: Element | null; parentNode?: Node | null }
+    if (candidate.parentElement) return candidate.parentElement
+    const parentNode = candidate.parentNode
+    const nodeType = (parentNode as unknown as { nodeType?: number } | null)?.nodeType
+    return parentNode && nodeType === 1 ? parentNode as unknown as Element : null
+  }
+
+  const isVisible = (el: Element | null): boolean => {
+    if (!el) return false
+    const seen = new Set<Element>()
+    let current: Element | null = el
+    while (current && !seen.has(current)) {
+      seen.add(current)
+      if (isElementHidden(current)) return false
+      current = parentOf(current)
     }
     return true
   }
 
+  const BLOCK_TAGS = new Set([
+    'ADDRESS', 'ARTICLE', 'ASIDE', 'BLOCKQUOTE', 'DIV', 'DL', 'DT', 'DD', 'FIELDSET',
+    'FIGCAPTION', 'FIGURE', 'FOOTER', 'FORM', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6',
+    'HEADER', 'HR', 'LI', 'MAIN', 'NAV', 'OL', 'P', 'PRE', 'SECTION', 'TABLE', 'TR',
+    'TD', 'TH', 'UL'
+  ])
+
+  const isRealNode = (el: Element): boolean => {
+    const candidate = el as unknown as { nodeType?: number; childNodes?: unknown }
+    return candidate.nodeType === 1 && typeof candidate.childNodes !== 'undefined'
+  }
+
+  const collectVisibleText = (node: Node, parts: string[]) => {
+    if (node.nodeType === 3) {
+      const value = node.nodeValue ?? ''
+      if (value) parts.push(value)
+      return
+    }
+    if (node.nodeType !== 1) return
+    const element = node as Element
+    if (!isVisible(element)) return
+    const tag = (element.tagName || '').toUpperCase()
+    if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'NOSCRIPT' || tag === 'TEMPLATE') return
+    if (tag === 'BR') {
+      parts.push('\n')
+      return
+    }
+    const display = getComputed(element)?.display ?? ''
+    const isBlock = BLOCK_TAGS.has(tag) ||
+      /^(block|flex|grid|list-item|table|table-row|table-cell|flow-root)$/.test(display)
+    if (isBlock) parts.push('\n')
+    const children = element.childNodes
+    if (children) {
+      for (let index = 0; index < children.length; index += 1) {
+        collectVisibleText(children[index], parts)
+      }
+    }
+    if (isBlock) parts.push('\n')
+  }
+
   const textOf = (el: Element | null): string => {
     if (!el) return ''
+    if (isRealNode(el)) {
+      const parts: string[] = []
+      collectVisibleText(el, parts)
+      return parts.join('')
+        .replace(/\u00a0/g, ' ')
+        .replace(/[ \t]+\n/g, '\n')
+        .replace(/\n[ \t]+/g, '\n')
+        .replace(/\n{3,}/g, '\n\n')
+        .trim()
+    }
     const html = el as HTMLElement
     const raw = typeof html.innerText === 'string' ? html.innerText : (el.textContent ?? '')
     return raw.replace(/\u00a0/g, ' ').trim()
@@ -166,9 +268,7 @@ export function extractVisibleDetailData(doc: Document = document): VisibleDetai
     )
   }
   if (!description && doc.body) {
-    const body = doc.body as HTMLElement
-    const bodyText = typeof body.innerText === 'string' ? body.innerText : (doc.body.textContent ?? '')
-    description = cleanDescription(bodyText.trim().slice(0, 8000))
+    description = cleanDescription(textOf(doc.body as unknown as Element).slice(0, 8000))
   }
 
   const cleanTag = (value: string): string => {

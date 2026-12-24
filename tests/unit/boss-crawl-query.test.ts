@@ -2,11 +2,13 @@ import { describe, expect, it } from 'vitest'
 import { BOSS_CITY_CODES, resolveBossCityCode } from '../../scripts/lib/boss-crawl/cities'
 import {
   BOSS_FILTER_OPTIONS,
+  MAX_BOSS_CRAWL_LIMIT,
   buildBossSearchUrl,
   matchesCompanyFilter,
   parseBossCliArgs,
   parseCompanyFilter,
   resolveBossFilter,
+  resolveEffectiveBossLimit,
   selectBossCards,
   summarizeBossRun
 } from '../../scripts/lib/boss-crawl/query'
@@ -217,7 +219,38 @@ describe('BOSS vbcli CLI 参数解析', () => {
     expect(args.company).toBeUndefined()
     expect(args.city).toBe('全国')
     expect(args.invite).toBe('INV')
+    expect(args.limit).toBe(30)
+    expect(args.dailyLimit).toBe(30)
     expect(resolveBossCityCode(args.city)).toBe('100010000')
+  })
+
+  it('拒绝超过 30 的单次上限与每日配额', () => {
+    expect(MAX_BOSS_CRAWL_LIMIT).toBe(30)
+    expect(() => parseBossCliArgs([
+      '--keyword', '前端',
+      '--limit', '31',
+      '--confirm', 'true'
+    ], {})).toThrow('LIMIT_EXCEEDED:limit:31')
+    expect(() => parseBossCliArgs([
+      '--keyword', '前端',
+      '--daily-limit', '60',
+      '--confirm', 'true'
+    ], {})).toThrow('LIMIT_EXCEEDED:daily-limit:60')
+    const edge = parseBossCliArgs([
+      '--keyword', '前端',
+      '--limit', '30',
+      '--daily-limit', '30',
+      '--confirm', 'true'
+    ], {})
+    expect(edge.limit).toBe(30)
+    expect(edge.dailyLimit).toBe(30)
+  })
+
+  it('有效采集上限永远不会超过 30', () => {
+    expect(resolveEffectiveBossLimit(200, 200)).toBe(30)
+    expect(resolveEffectiveBossLimit(60, 30)).toBe(30)
+    expect(resolveEffectiveBossLimit(30, 100)).toBe(30)
+    expect(resolveEffectiveBossLimit(10, 5)).toBe(5)
   })
 
   it('解析 --help 标记', () => {
