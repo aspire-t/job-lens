@@ -24,6 +24,10 @@ export const bossConnector: SourceConnector = {
         postedAt?: string | null
         hrActiveAt?: string | null
         hrActiveLabel?: string | null
+        skills?: string[]
+        benefits?: string[]
+        recruiterName?: string | null
+        recruiterTitle?: string | null
       }
       const keySource = job.sourceUrl || `${job.title}|${job.company}`
       return {
@@ -39,7 +43,11 @@ export const bossConnector: SourceConnector = {
         ...(job.publishStatus !== undefined ? { publishStatus: job.publishStatus } : {}),
         ...(job.postedAt !== undefined ? { postedAt: job.postedAt } : {}),
         ...(job.hrActiveAt !== undefined ? { hrActiveAt: job.hrActiveAt } : {}),
-        ...(job.hrActiveLabel !== undefined ? { hrActiveLabel: job.hrActiveLabel } : {})
+        ...(job.hrActiveLabel !== undefined ? { hrActiveLabel: job.hrActiveLabel } : {}),
+        ...(job.skills !== undefined ? { skills: job.skills } : {}),
+        ...(job.benefits !== undefined ? { benefits: job.benefits } : {}),
+        ...(job.recruiterName !== undefined ? { recruiterName: job.recruiterName } : {}),
+        ...(job.recruiterTitle !== undefined ? { recruiterTitle: job.recruiterTitle } : {})
       }
     })
     return {

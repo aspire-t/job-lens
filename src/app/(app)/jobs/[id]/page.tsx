@@ -58,6 +58,28 @@ export default async function JobDetailPage({ params }: { params: { id: string }
           {view.degree && view.degree !== '未注明' && <Badge tone="violet">{view.degree}</Badge>}
           {view.watched && <Badge tone="green">已收藏</Badge>}
         </div>
+        {(view.skills.length > 0 || view.benefits.length > 0 || view.recruiterName || view.recruiterTitle) && (
+          <div className="mt-6 space-y-4 border-t border-white/10 pt-5 text-sm text-subtle">
+            {(view.recruiterName || view.recruiterTitle) && (
+              <p>
+                <span className="text-muted">招聘者：</span>
+                <span className="text-ink">{[view.recruiterName, view.recruiterTitle].filter(Boolean).join(' · ')}</span>
+              </p>
+            )}
+            {view.skills.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-muted">技能：</span>
+                {view.skills.map((skill) => <Badge key={skill} tone="cyan">{skill}</Badge>)}
+              </div>
+            )}
+            {view.benefits.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-muted">福利：</span>
+                {view.benefits.map((benefit) => <Badge key={benefit} tone="green">{benefit}</Badge>)}
+              </div>
+            )}
+          </div>
+        )}
       </section>
 
       <section className="panel p-8">

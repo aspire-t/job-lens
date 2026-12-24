@@ -13,6 +13,10 @@ export type JobView = {
   salaryMax: number | null
   experience: string | null
   degree: string | null
+  skills: string[]
+  benefits: string[]
+  recruiterName: string | null
+  recruiterTitle: string | null
   description: string
   sourceUrl: string | null
   source: SourceType

@@ -45,6 +45,10 @@ model Job {
   postedAt     DateTime?
   hrActiveAt   DateTime?
   hrActiveLabel String?
+  skills       String?
+  benefits     String?
+  recruiterName String?
+  recruiterTitle String?
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
   expiresAt    DateTime

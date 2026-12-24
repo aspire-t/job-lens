@@ -5,6 +5,7 @@ import { logger } from '@/lib/logger'
 import { matchJob } from '@/lib/matching'
 import { getConnector } from '@/lib/connectors/registry'
 import { normalizeDateString, normalizeHrActiveLabel, normalizePublishStatus } from '@/lib/freshness'
+import { normalizeOptionalText, normalizeStringList, serializeStoredList } from '@/lib/job-fields'
 import { normalizeCity, parseDegree, parseExperience, parseSalary } from '@/lib/normalize'
 import type { PreferenceView } from '@/types/job'
 
@@ -21,6 +22,10 @@ export type BossJobInput = {
   postedAt?: string | null
   hrActiveAt?: string | null
   hrActiveLabel?: string | null
+  skills?: string[]
+  benefits?: string[]
+  recruiterName?: string | null
+  recruiterTitle?: string | null
   confirmed: true
 }
 
@@ -126,6 +131,10 @@ export async function importBossJobs(userId: string, items: BossJobInput[]): Pro
       const incomingPostedAt = normalizeDateString(raw.postedAt)
       const incomingHrActiveAt = normalizeDateString(raw.hrActiveAt)
       const incomingHrActiveLabel = normalizeHrActiveLabel(raw.hrActiveLabel)
+      const incomingSkills = normalizeStringList(raw.skills)
+      const incomingBenefits = normalizeStringList(raw.benefits)
+      const incomingRecruiterName = normalizeOptionalText(raw.recruiterName)
+      const incomingRecruiterTitle = normalizeOptionalText(raw.recruiterTitle)
       const baseJobData = {
         title: raw.title,
         company: raw.company,
@@ -137,8 +146,18 @@ export async function importBossJobs(userId: string, items: BossJobInput[]): Pro
         description: raw.description,
         sourceUrl: raw.sourceUrl ?? null,
         rawHash: hashRaw(raw.description),
-        expiresAt: getRetentionDate()
+        expiresAt: getRetentionDate(),
+        skills: serializeStoredList(incomingSkills),
+        benefits: serializeStoredList(incomingBenefits),
+        recruiterName: incomingRecruiterName,
+        recruiterTitle: incomingRecruiterTitle
       }
+      const { skills, benefits, recruiterName, recruiterTitle, ...stableJobData } = baseJobData
+      const updateDetails: Partial<Pick<typeof baseJobData, 'skills' | 'benefits' | 'recruiterName' | 'recruiterTitle'>> = {}
+      if (incomingSkills.length > 0) updateDetails.skills = skills
+      if (incomingBenefits.length > 0) updateDetails.benefits = benefits
+      if (incomingRecruiterName !== null) updateDetails.recruiterName = recruiterName
+      if (incomingRecruiterTitle !== null) updateDetails.recruiterTitle = recruiterTitle
       const createFreshness = {
         publishStatus: incomingStatus,
         postedAt: incomingPostedAt ? new Date(incomingPostedAt) : null,
@@ -152,7 +171,7 @@ export async function importBossJobs(userId: string, items: BossJobInput[]): Pro
       if (incomingHrActiveLabel) updateFreshness.hrActiveLabel = incomingHrActiveLabel
       const job = await db.job.upsert({
         where: { userId_source_sourceKey: { userId, source: 'boss-zhipin', sourceKey } },
-        update: { ...baseJobData, ...updateFreshness },
+        update: { ...stableJobData, ...updateFreshness, ...updateDetails },
         create: { userId, source: 'boss-zhipin', sourceKey, ...baseJobData, ...createFreshness }
       })
       await db.matchResult.upsert({

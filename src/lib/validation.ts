@@ -47,6 +47,10 @@ export const bossImportSchema = browserImportSchema.extend({
   postedAt: z.string().datetime().nullable().optional(),
   hrActiveAt: z.string().datetime().nullable().optional(),
   hrActiveLabel: z.string().max(50).nullable().optional(),
+  skills: z.array(z.string().max(40, '技能标签最多 40 个字符')).max(30, '技能标签最多 30 个').optional(),
+  benefits: z.array(z.string().max(40, '福利标签最多 40 个字符')).max(30, '福利标签最多 30 个').optional(),
+  recruiterName: z.string().max(50, '招聘者姓名最多 50 个字符').nullable().optional(),
+  recruiterTitle: z.string().max(50, '招聘者职位最多 50 个字符').nullable().optional(),
   confirmed: z.literal(true, { errorMap: () => ({ message: '请确认你主动触发了本次导入' }) })
 })
 

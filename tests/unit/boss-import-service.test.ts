@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { importBossJobs, isBossUrl } from '@/lib/imports/boss'
+import { serializeJob } from '@/lib/jobs'
+import { bossImportSchema } from '@/lib/validation'
 
 const mocks = vi.hoisted(() => ({
   findUnique: vi.fn(),
@@ -39,6 +41,36 @@ const items = [
     confirmed: true as const
   }
 ]
+
+const baseJob = {
+  id: 'job-1',
+  userId: 'user-1',
+  source: 'boss-zhipin',
+  sourceKey: 'boss-1',
+  title: '前端工程师',
+  company: '星环科技',
+  city: '上海',
+  salaryMin: 25,
+  salaryMax: 40,
+  experience: '3-5年',
+  degree: '本科',
+  description: '负责前端架构与组件建设，熟悉 React 与 TypeScript。',
+  sourceUrl: 'https://www.zhipin.com/job_detail/a.html',
+  rawHash: 'hash',
+  publishStatus: 'unknown',
+  postedAt: null as Date | null,
+  hrActiveAt: null as Date | null,
+  hrActiveLabel: null as string | null,
+  skills: JSON.stringify(['React', 'TypeScript']),
+  benefits: JSON.stringify(['五险一金']),
+  recruiterName: '王经理',
+  recruiterTitle: '招聘经理',
+  createdAt: new Date('2026-12-23T00:00:00.000Z'),
+  updatedAt: new Date('2026-12-23T00:00:00.000Z'),
+  expiresAt: new Date('2027-01-22T00:00:00.000Z'),
+  matches: [],
+  watchlist: []
+}
 
 describe('BOSS 导入服务', () => {
   beforeEach(() => {
@@ -121,5 +153,172 @@ describe('BOSS 导入服务', () => {
     expect(stored.publishStatus).toBe('new')
     expect(stored.hrActiveLabel).toBe('刚刚活跃')
     expect(stored.postedAt?.toISOString()).toBe('2026-12-20T00:00:00.000Z')
+  })
+
+  it('首次导入持久化技能、福利与招聘者并可在查询视图读取', async () => {
+    await importBossJobs('user-1', [{
+      ...items[0],
+      skills: [' React ', 'TypeScript', 'React', ''],
+      benefits: ['五险一金', '带薪年假'],
+      recruiterName: '  王经理  ',
+      recruiterTitle: ' 招聘经理 '
+    }])
+    const create = mocks.jobUpsert.mock.calls[0][0].create
+    expect(create.skills).toBe(JSON.stringify(['React', 'TypeScript']))
+    expect(create.benefits).toBe(JSON.stringify(['五险一金', '带薪年假']))
+    expect(create.recruiterName).toBe('王经理')
+    expect(create.recruiterTitle).toBe('招聘经理')
+
+    const view = serializeJob({
+      ...baseJob,
+      skills: create.skills,
+      benefits: create.benefits,
+      recruiterName: create.recruiterName,
+      recruiterTitle: create.recruiterTitle
+    })
+    expect(view.skills).toEqual(['React', 'TypeScript'])
+    expect(view.benefits).toEqual(['五险一金', '带薪年假'])
+    expect(view.recruiterName).toBe('王经理')
+    expect(view.recruiterTitle).toBe('招聘经理')
+  })
+
+  it('首次导入缺少可见字段时存为 null 且视图返回空值', async () => {
+    await importBossJobs('user-1', [items[0]])
+    const create = mocks.jobUpsert.mock.calls[0][0].create
+    expect(create.skills).toBeNull()
+    expect(create.benefits).toBeNull()
+    expect(create.recruiterName).toBeNull()
+    expect(create.recruiterTitle).toBeNull()
+
+    const view = serializeJob({ ...baseJob, skills: null, benefits: null, recruiterName: null, recruiterTitle: null })
+    expect(view.skills).toEqual([])
+    expect(view.benefits).toEqual([])
+    expect(view.recruiterName).toBeNull()
+    expect(view.recruiterTitle).toBeNull()
+
+    const legacy = { ...baseJob } as Record<string, unknown>
+    delete legacy.skills
+    delete legacy.benefits
+    delete legacy.recruiterName
+    delete legacy.recruiterTitle
+    const legacyView = serializeJob(legacy as never)
+    expect(legacyView.skills).toEqual([])
+    expect(legacyView.benefits).toEqual([])
+    expect(legacyView.recruiterName).toBeNull()
+    expect(legacyView.recruiterTitle).toBeNull()
+  })
+
+  it('重复导入时缺失或空白的新字段保留原值，非空新值才更新', async () => {
+    let stored: Record<string, unknown> = {
+      id: 'existing',
+      skills: JSON.stringify(['React']),
+      benefits: JSON.stringify(['五险一金']),
+      recruiterName: '王经理',
+      recruiterTitle: '招聘经理'
+    }
+    const persistExisting = async ({ update }: { update: Record<string, unknown> }) => {
+      stored = { ...stored, ...update }
+      return { id: 'existing' }
+    }
+
+    mocks.findUnique.mockResolvedValueOnce(stored)
+    mocks.jobUpsert.mockImplementationOnce(persistExisting)
+    await importBossJobs('user-1', [items[0]])
+    expect(mocks.jobUpsert.mock.calls[0][0].update).not.toHaveProperty('skills')
+    expect(mocks.jobUpsert.mock.calls[0][0].update).not.toHaveProperty('benefits')
+    expect(mocks.jobUpsert.mock.calls[0][0].update).not.toHaveProperty('recruiterName')
+    expect(mocks.jobUpsert.mock.calls[0][0].update).not.toHaveProperty('recruiterTitle')
+    expect(stored).toMatchObject({
+      skills: JSON.stringify(['React']),
+      benefits: JSON.stringify(['五险一金']),
+      recruiterName: '王经理',
+      recruiterTitle: '招聘经理'
+    })
+
+    mocks.findUnique.mockResolvedValueOnce(stored)
+    mocks.jobUpsert.mockImplementationOnce(persistExisting)
+    await importBossJobs('user-1', [{
+      ...items[0],
+      skills: ['', '  ', 123 as unknown as string],
+      benefits: [],
+      recruiterName: '   ',
+      recruiterTitle: ''
+    }])
+    expect(mocks.jobUpsert.mock.calls[1][0].update).not.toHaveProperty('skills')
+    expect(mocks.jobUpsert.mock.calls[1][0].update).not.toHaveProperty('benefits')
+    expect(mocks.jobUpsert.mock.calls[1][0].update).not.toHaveProperty('recruiterName')
+    expect(mocks.jobUpsert.mock.calls[1][0].update).not.toHaveProperty('recruiterTitle')
+    expect(stored).toMatchObject({
+      skills: JSON.stringify(['React']),
+      benefits: JSON.stringify(['五险一金']),
+      recruiterName: '王经理',
+      recruiterTitle: '招聘经理'
+    })
+
+    mocks.findUnique.mockResolvedValueOnce(stored)
+    mocks.jobUpsert.mockImplementationOnce(persistExisting)
+    await importBossJobs('user-1', [{
+      ...items[0],
+      skills: ['TypeScript', 'Next.js'],
+      benefits: ['补充医疗'],
+      recruiterName: ' 李经理 ',
+      recruiterTitle: ' HRBP '
+    }])
+    expect(mocks.jobUpsert.mock.calls[2][0].update).toMatchObject({
+      skills: JSON.stringify(['TypeScript', 'Next.js']),
+      benefits: JSON.stringify(['补充医疗']),
+      recruiterName: '李经理',
+      recruiterTitle: 'HRBP'
+    })
+    expect(stored).toMatchObject({
+      skills: JSON.stringify(['TypeScript', 'Next.js']),
+      benefits: JSON.stringify(['补充医疗']),
+      recruiterName: '李经理',
+      recruiterTitle: 'HRBP'
+    })
+  })
+})
+
+describe('BOSS 导入字段校验', () => {
+  const base = {
+    sourceUrl: 'https://www.zhipin.com/job_detail/a.html',
+    title: '前端工程师',
+    company: '星环科技',
+    city: '上海',
+    salary: '25-40K',
+    description: '负责前端架构与组件建设，熟悉 React 与 TypeScript。',
+    confirmed: true as const
+  }
+
+  it('接受技能、福利与招聘者字段以及空的招聘者字段', () => {
+    const parsed = bossImportSchema.safeParse({
+      ...base,
+      skills: ['React', 'TypeScript'],
+      benefits: ['五险一金'],
+      recruiterName: null,
+      recruiterTitle: '招聘经理'
+    })
+    expect(parsed.success).toBe(true)
+    if (parsed.success) {
+      expect(parsed.data.skills).toEqual(['React', 'TypeScript'])
+      expect(parsed.data.benefits).toEqual(['五险一金'])
+      expect(parsed.data.recruiterName).toBeNull()
+      expect(parsed.data.recruiterTitle).toBe('招聘经理')
+    }
+  })
+
+  it('拒绝超过 30 项、单项超过 40 字与招聘者超过 50 字', () => {
+    expect(bossImportSchema.safeParse({
+      ...base,
+      skills: Array.from({ length: 31 }, (_, index) => `技能${index}`)
+    }).success).toBe(false)
+    expect(bossImportSchema.safeParse({
+      ...base,
+      benefits: Array.from({ length: 31 }, (_, index) => `福利${index}`)
+    }).success).toBe(false)
+    expect(bossImportSchema.safeParse({ ...base, skills: ['x'.repeat(41)] }).success).toBe(false)
+    expect(bossImportSchema.safeParse({ ...base, benefits: ['x'.repeat(41)] }).success).toBe(false)
+    expect(bossImportSchema.safeParse({ ...base, recruiterName: 'x'.repeat(51) }).success).toBe(false)
+    expect(bossImportSchema.safeParse({ ...base, recruiterTitle: 'x'.repeat(51) }).success).toBe(false)
   })
 })

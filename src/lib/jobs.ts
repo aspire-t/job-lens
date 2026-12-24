@@ -1,5 +1,6 @@
 import type { Job, MatchResult, WatchlistItem } from '@prisma/client'
 import { normalizePublishStatus } from '@/lib/freshness'
+import { parseStoredList } from '@/lib/job-fields'
 import type { JobView } from '@/types/job'
 
 type JobWithRelations = Job & { matches: MatchResult[]; watchlist: WatchlistItem[] }
@@ -15,6 +16,10 @@ export function serializeJob(job: JobWithRelations): JobView {
     salaryMax: job.salaryMax,
     experience: job.experience,
     degree: job.degree,
+    skills: parseStoredList(job.skills),
+    benefits: parseStoredList(job.benefits),
+    recruiterName: job.recruiterName ?? null,
+    recruiterTitle: job.recruiterTitle ?? null,
     description: job.description,
     sourceUrl: job.sourceUrl,
     source: job.source as JobView['source'],

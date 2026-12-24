@@ -14,6 +14,10 @@ export type RawJob = {
   postedAt?: string | null
   hrActiveAt?: string | null
   hrActiveLabel?: string | null
+  skills?: string[]
+  benefits?: string[]
+  recruiterName?: string | null
+  recruiterTitle?: string | null
 }
 
 export type CollectContext = {

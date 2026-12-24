@@ -11,6 +11,10 @@ export type BossBatchItem = {
   postedAt?: string | null
   hrActiveAt?: string | null
   hrActiveLabel?: string | null
+  skills?: string[]
+  benefits?: string[]
+  recruiterName?: string | null
+  recruiterTitle?: string | null
   confirmed: true
 }
 
