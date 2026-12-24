@@ -22,6 +22,7 @@ type ExtractedJob = {
 type ExtractPayload = {
   jobs: ExtractedJob[]
   signal: { kind: string; reason: string | null }
+  textExcerpt?: string
 }
 
 let browser: Browser
@@ -236,5 +237,101 @@ describe('真实 DOM EXTRACT_JS 正向证据公司回退（Playwright Chromium�
       '字节跳动', '互联网', '腾讯', '1000-9999人'
     ]))
     expect(split.jobs[0].company).toBe('')
+  })
+})
+
+describe('真实 DOM EXTRACT_JS 隐藏子树合规边界：closed details / content-visibility（Playwright Chromium）', () => {
+  it('closed details 内隐藏公司与风险文案不进入 description/rawText/textExcerpt，也不触发 risk', async () => {
+    const payload = await extractHtml(cardHtml(`
+      <div>20-30K</div>
+      <details>
+        <summary>展开更多</summary>
+        <div class="company-name">隐藏公司有限公司</div>
+        <div>请完成安全验证</div>
+      </details>
+      <div>互联网</div>
+      <div>1000-9999人</div>
+    `))
+    expect(payload.jobs).toHaveLength(1)
+    expect(payload.jobs[0].company).not.toContain('隐藏公司')
+    expect(payload.jobs[0].company).not.toContain('安全验证')
+    expect(payload.jobs[0].description).not.toContain('隐藏公司')
+    expect(payload.jobs[0].description).not.toContain('安全验证')
+    expect(payload.jobs[0].rawText ?? '').not.toContain('隐藏公司')
+    expect(payload.jobs[0].rawText ?? '').not.toContain('安全验证')
+    expect(payload.signal.kind).toBe('ok')
+    expect(payload.textExcerpt ?? '').not.toContain('隐藏公司')
+    expect(payload.textExcerpt ?? '').not.toContain('安全验证')
+  })
+
+  it('closed details 的可见 summary 保持可读，open details 子节点保持可见', async () => {
+    const closed = await extractHtml(cardHtml(`
+      <div>20-30K</div>
+      <details>
+        <summary>展开更多</summary>
+        <div>隐藏后缀</div>
+      </details>
+      <div>互联网</div>
+      <div>1000-9999人</div>
+    `))
+    expect(closed.jobs[0].description).toContain('展开更多')
+    expect(closed.jobs[0].rawText ?? '').toContain('展开更多')
+    expect(closed.jobs[0].description).not.toContain('隐藏后缀')
+
+    const open = await extractHtml(cardHtml(`
+      <div>20-30K</div>
+      <details open>
+        <summary>展开更多</summary>
+        <div class="company-name">开放公司</div>
+        <div>22-28K</div>
+      </details>
+      <div>互联网</div>
+      <div>1000-9999人</div>
+    `))
+    expect(open.jobs[0].company).toBe('开放公司')
+    expect(open.jobs[0].description).toContain('开放公司')
+  })
+
+  it('content-visibility:hidden 内联与样式表子树不会泄漏公司/风险文案', async () => {
+    const inline = await extractHtml(cardHtml(`
+      <div>20-30K</div>
+      <div style="content-visibility:hidden">
+        <div class="company-name">隐藏公司</div>
+        <div>请完成安全验证</div>
+      </div>
+      <div>互联网</div>
+      <div>1000-9999人</div>
+    `))
+    expect(inline.jobs).toHaveLength(1)
+    expect(inline.jobs[0].company).toBe('')
+    expect(inline.jobs[0].description).not.toContain('隐藏公司')
+    expect(inline.jobs[0].description).not.toContain('安全验证')
+    expect(inline.jobs[0].rawText ?? '').not.toContain('隐藏公司')
+    expect(inline.signal.kind).toBe('ok')
+    expect(inline.textExcerpt ?? '').not.toContain('安全验证')
+
+    const sheet = await extractHtml(`<!doctype html><html><head><style>
+      .cv-hidden { content-visibility: hidden; }
+    </style></head><body>
+      <ul class="rec-job-list">
+        <li class="job-card-box">
+          <a href="https://www.zhipin.com/job_detail/abcdef1234567890.html">前端工程师</a>
+          <div>20-30K</div>
+          <div class="cv-hidden">
+            <div class="company-name">隐藏样式公司</div>
+            <div>请完成安全验证</div>
+          </div>
+          <div class="company-name">可见公司</div>
+          <div>互联网</div>
+          <div>1000-9999人</div>
+        </li>
+      </ul>
+    </body></html>`)
+    expect(sheet.jobs).toHaveLength(1)
+    expect(sheet.jobs[0].company).toBe('可见公司')
+    expect(sheet.jobs[0].description).not.toContain('隐藏样式公司')
+    expect(sheet.jobs[0].description).not.toContain('安全验证')
+    expect(sheet.signal.kind).toBe('ok')
+    expect(sheet.textExcerpt ?? '').not.toContain('安全验证')
   })
 })

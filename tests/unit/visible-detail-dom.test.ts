@@ -150,4 +150,90 @@ describe('真实 DOM 可见详情提取（Playwright Chromium）', () => {
     expect(detail.recruiterName).toBe('')
     expect(detail.recruiterTitle).toBe('')
   })
+
+  it('排除 closed details 与 content-visibility:hidden 子树中的 JD、标签和招聘者，保留 summary', async () => {
+    const detail = await extractFromHtml(`<!doctype html>
+      <html>
+        <head>
+          <style>
+            .cv-hidden { content-visibility: hidden; }
+          </style>
+        </head>
+        <body>
+          <div class="job-detail-section job-sec">
+            <h2>职位描述</h2>
+            <p>可见JD正文。</p>
+            <details>
+              <summary>展开更多</summary>
+              <p>隐藏details JD内容不应出现</p>
+            </details>
+            <div style="content-visibility:hidden">
+              <p>隐藏内联cv JD内容不应出现</p>
+            </div>
+            <div class="cv-hidden">
+              <p>隐藏样式cv JD内容不应出现</p>
+            </div>
+          </div>
+          <div class="job-tags">
+            <div class="tag-all">
+              <span>React</span>
+            </div>
+          </div>
+          <details>
+            <summary>展开更多</summary>
+            <div class="job-tags"><div class="tag-all"><span>隐藏details技能</span></div></div>
+            <div class="job-boss-info">
+              <span class="boss-name">隐藏details姓名</span>
+              <span class="boss-title">隐藏details职位</span>
+            </div>
+          </details>
+          <div class="cv-hidden">
+            <div class="job-tags"><div class="tag-all"><span>隐藏cv技能</span></div></div>
+            <div class="job-boss-info">
+              <span class="boss-name">隐藏cv姓名</span>
+              <span class="boss-title">隐藏cv职位</span>
+            </div>
+          </div>
+          <div class="job-boss-info">
+            <span class="boss-name">王女士</span>
+            <span class="boss-title">招聘经理</span>
+          </div>
+        </body>
+      </html>`)
+
+    expect(detail.description).toContain('可见JD正文')
+    expect(detail.description).not.toContain('隐藏')
+    expect(detail.description).toContain('展开更多')
+    expect(detail.skills).toEqual(['React'])
+    expect(detail.benefits).toEqual([])
+    expect(detail.recruiterName).toBe('王女士')
+    expect(detail.recruiterTitle).toBe('招聘经理')
+  })
+
+  it('open details 子节点仍可读取', async () => {
+    const detail = await extractFromHtml(`<!doctype html>
+      <html>
+        <body>
+          <div class="job-detail-section job-sec">
+            <h2>职位描述</h2>
+            <p>可见JD正文。</p>
+            <details open>
+              <summary>展开更多</summary>
+              <p>开放details JD内容可见</p>
+            </details>
+          </div>
+          <details open>
+            <summary>展开更多</summary>
+            <div class="job-boss-info">
+              <span class="boss-name">李女士</span>
+              <span class="boss-title">招聘主管</span>
+            </div>
+          </details>
+        </body>
+      </html>`)
+
+    expect(detail.description).toContain('开放details JD内容可见')
+    expect(detail.recruiterName).toBe('李女士')
+    expect(detail.recruiterTitle).toBe('招聘主管')
+  })
 })

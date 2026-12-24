@@ -86,6 +86,32 @@ export function extractVisibleDetailData(doc: Document = document): VisibleDetai
     return Number.isFinite(parsed) && parsed <= 0
   }
 
+  const styleValue = (style: CSSStyleDeclaration | null | undefined, prop: string): string => {
+    if (!style) return ''
+    try {
+      if (typeof style.getPropertyValue === 'function') {
+        const value = style.getPropertyValue(prop)
+        if (value) return String(value)
+      }
+    } catch {
+      // ignore fake style objects
+    }
+    const camel = prop.replace(/-([a-z])/g, (_, c: string) => c.toUpperCase())
+    try {
+      const direct = (style as unknown as Record<string, unknown>)[camel]
+      if (direct !== null && direct !== undefined) return String(direct)
+    } catch {
+      // ignore inaccessible style property
+    }
+    try {
+      const raw = (style as unknown as Record<string, unknown>)[prop]
+      if (raw !== null && raw !== undefined) return String(raw)
+    } catch {
+      // ignore inaccessible style property
+    }
+    return ''
+  }
+
   const isElementHidden = (el: Element): boolean => {
     const html = el as HTMLElement
     if (html.hidden) return true
@@ -102,12 +128,14 @@ export function extractVisibleDetailData(doc: Document = document): VisibleDetai
       if (style.display === 'none') return true
       if (style.visibility === 'hidden' || style.visibility === 'collapse') return true
       if (isZeroOpacity(style.opacity)) return true
+      if (styleValue(style, 'content-visibility').trim().toLowerCase() === 'hidden') return true
     }
     const computed = getComputed(el)
     if (computed) {
       if (computed.display === 'none') return true
       if (computed.visibility === 'hidden' || computed.visibility === 'collapse') return true
       if (isZeroOpacity(computed.opacity)) return true
+      if (styleValue(computed, 'content-visibility').trim().toLowerCase() === 'hidden') return true
     }
     return false
   }
@@ -120,6 +148,61 @@ export function extractVisibleDetailData(doc: Document = document): VisibleDetai
     return parentNode && nodeType === 1 ? parentNode as unknown as Element : null
   }
 
+  const isDetailsOpen = (details: Element): boolean => {
+    const candidate = details as unknown as { open?: unknown; hasAttribute?: (name: string) => boolean }
+    try {
+      if (typeof candidate.open === 'boolean') return candidate.open
+      if (typeof candidate.hasAttribute === 'function') return candidate.hasAttribute('open')
+    } catch {
+      // ignore fake nodes
+    }
+    return false
+  }
+
+  const firstSummaryChild = (details: Element): Element | null => {
+    const candidate = details as unknown as { children?: ArrayLike<Element>; childNodes?: ArrayLike<Node> }
+    try {
+      const children = candidate.children ?? candidate.childNodes
+      if (children) {
+        for (let index = 0; index < children.length; index += 1) {
+          const child = children[index] as unknown as { nodeType?: number; tagName?: string }
+          if (child && child.nodeType === 1 && String(child.tagName || '').toUpperCase() === 'SUMMARY') {
+            return child as unknown as Element
+          }
+        }
+      }
+    } catch {
+      // ignore fake nodes
+    }
+    return null
+  }
+
+  const isWithinNode = (el: Element, ancestor: Element): boolean => {
+    const seen = new Set<Element>()
+    let current: Element | null = el
+    while (current && !seen.has(current)) {
+      seen.add(current)
+      if (current === ancestor) return true
+      current = parentOf(current)
+    }
+    return false
+  }
+
+  const isHiddenByClosedDetails = (el: Element): boolean => {
+    const seen = new Set<Element>()
+    let current: Element | null = el
+    while (current && !seen.has(current)) {
+      seen.add(current)
+      const parent = parentOf(current)
+      if (parent && (parent.tagName || '').toUpperCase() === 'DETAILS' && !isDetailsOpen(parent)) {
+        const summary = firstSummaryChild(parent)
+        if (!summary || !isWithinNode(el, summary)) return true
+      }
+      current = parent
+    }
+    return false
+  }
+
   const isVisible = (el: Element | null): boolean => {
     if (!el) return false
     const seen = new Set<Element>()
@@ -127,6 +210,7 @@ export function extractVisibleDetailData(doc: Document = document): VisibleDetai
     while (current && !seen.has(current)) {
       seen.add(current)
       if (isElementHidden(current)) return false
+      if (isHiddenByClosedDetails(current)) return false
       current = parentOf(current)
     }
     return true
@@ -163,10 +247,15 @@ export function extractVisibleDetailData(doc: Document = document): VisibleDetai
     const isBlock = BLOCK_TAGS.has(tag) ||
       /^(block|flex|grid|list-item|table|table-row|table-cell|flow-root)$/.test(display)
     if (isBlock) parts.push('\n')
-    const children = element.childNodes
-    if (children) {
-      for (let index = 0; index < children.length; index += 1) {
-        collectVisibleText(children[index], parts)
+    if (tag === 'DETAILS' && !isDetailsOpen(element)) {
+      const summary = firstSummaryChild(element)
+      if (summary) collectVisibleText(summary, parts)
+    } else {
+      const children = element.childNodes
+      if (children) {
+        for (let index = 0; index < children.length; index += 1) {
+          collectVisibleText(children[index], parts)
+        }
       }
     }
     if (isBlock) parts.push('\n')

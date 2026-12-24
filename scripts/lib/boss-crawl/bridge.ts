@@ -38,6 +38,25 @@ export const EXTRACT_JS = `(() => {
     const parsed = Number(String(value).trim());
     return Number.isFinite(parsed) && parsed <= 0;
   };
+  const styleValue = (style, prop) => {
+    if (!style) return '';
+    try {
+      if (typeof style.getPropertyValue === 'function') {
+        const value = style.getPropertyValue(prop);
+        if (value) return String(value);
+      }
+    } catch (e) {}
+    try {
+      const camel = prop.replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+      const value = style[camel];
+      if (value !== null && value !== undefined) return String(value);
+    } catch (e) {}
+    try {
+      const raw = style[prop];
+      if (raw !== null && raw !== undefined) return String(raw);
+    } catch (e) {}
+    return '';
+  };
   const isElementHidden = (el) => {
     if (!el) return true;
     try {
@@ -54,6 +73,7 @@ export const EXTRACT_JS = `(() => {
       const visibility = String(style.visibility || '').trim().toLowerCase();
       if (visibility === 'hidden' || visibility === 'collapse') return true;
       if (isZeroOpacity(style.opacity)) return true;
+      if (String(styleValue(style, 'content-visibility')).trim().toLowerCase() === 'hidden') return true;
     }
     const computed = getComputed(el);
     if (computed) {
@@ -61,6 +81,7 @@ export const EXTRACT_JS = `(() => {
       const visibility = String(computed.visibility || '').trim().toLowerCase();
       if (visibility === 'hidden' || visibility === 'collapse') return true;
       if (isZeroOpacity(computed.opacity)) return true;
+      if (String(computed.contentVisibility || styleValue(computed, 'content-visibility')).trim().toLowerCase() === 'hidden') return true;
     }
     return false;
   };
@@ -70,6 +91,47 @@ export const EXTRACT_JS = `(() => {
     const parentNode = el.parentNode;
     return parentNode && parentNode.nodeType === 1 ? parentNode : null;
   };
+  const isDetailsOpen = (details) => {
+    try {
+      if (typeof details.open === 'boolean') return details.open;
+      if (typeof details.hasAttribute === 'function') return details.hasAttribute('open');
+    } catch (e) {}
+    return false;
+  };
+  const firstSummaryChild = (details) => {
+    try {
+      const children = details.children || details.childNodes || [];
+      for (let index = 0; index < children.length; index += 1) {
+        const child = children[index];
+        if (child && child.nodeType === 1 && String(child.tagName || '').toUpperCase() === 'SUMMARY') return child;
+      }
+    } catch (e) {}
+    return null;
+  };
+  const isWithinNode = (el, ancestor) => {
+    const visited = new Set();
+    let current = el;
+    while (current && !visited.has(current)) {
+      visited.add(current);
+      if (current === ancestor) return true;
+      current = parentOf(current);
+    }
+    return false;
+  };
+  const isHiddenByClosedDetails = (el) => {
+    const visited = new Set();
+    let current = el;
+    while (current && !visited.has(current)) {
+      visited.add(current);
+      const parent = parentOf(current);
+      if (parent && String(parent.tagName || '').toUpperCase() === 'DETAILS' && !isDetailsOpen(parent)) {
+        const summary = firstSummaryChild(parent);
+        if (!summary || !isWithinNode(el, summary)) return true;
+      }
+      current = parent;
+    }
+    return false;
+  };
   const isVisible = (el) => {
     if (!el) return false;
     const visited = new Set();
@@ -77,6 +139,7 @@ export const EXTRACT_JS = `(() => {
     while (current && !visited.has(current)) {
       visited.add(current);
       if (isElementHidden(current)) return false;
+      if (isHiddenByClosedDetails(current)) return false;
       current = parentOf(current);
     }
     return true;
@@ -108,10 +171,15 @@ export const EXTRACT_JS = `(() => {
     const isBlock = BLOCK_TAGS.has(tag) ||
       /^(block|flex|grid|list-item|table|table-row|table-cell|flow-root)$/.test(display);
     if (isBlock) parts.push('\\n');
-    const children = node.childNodes;
-    if (children) {
-      for (let index = 0; index < children.length; index += 1) {
-        collectVisibleText(children[index], parts);
+    if (tag === 'DETAILS' && !isDetailsOpen(node)) {
+      const summary = firstSummaryChild(node);
+      if (summary) collectVisibleText(summary, parts);
+    } else {
+      const children = node.childNodes;
+      if (children) {
+        for (let index = 0; index < children.length; index += 1) {
+          collectVisibleText(children[index], parts);
+        }
       }
     }
     if (isBlock) parts.push('\\n');
