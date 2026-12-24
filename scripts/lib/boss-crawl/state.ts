@@ -124,12 +124,12 @@ export function saveGlobalState(path: string, state: CrawlState, now: Date = new
 }
 
 export function saveState(path: string, state: CrawlState, now: Date = new Date()) {
-  mkdirSync(dirname(resolve(path)), { recursive: true })
   state.updatedAt = now.toISOString()
+  saveGlobalState(globalFileFor(path), state, now)
+  mkdirSync(dirname(resolve(path)), { recursive: true })
   const tmp = `${path}.tmp`
   writeFileSync(tmp, JSON.stringify(state, null, 2), 'utf8')
   renameSync(tmp, path)
-  saveGlobalState(globalFileFor(path), state, now)
 }
 
 export function isProcessed(state: CrawlState, key: string) {
@@ -191,6 +191,20 @@ function legacyStateFiles(stateDir: string, extraStateFile?: string): string[] {
   return [...files]
 }
 
+function isLegacyCrawlState(value: unknown): value is CrawlState {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+  const record = value as Record<string, unknown>
+  if (typeof record.keyword !== 'string' || typeof record.city !== 'string') return false
+  if (!Array.isArray(record.processedKeys) || !Array.isArray(record.failures)) return false
+  if (typeof record.updatedAt !== 'string') return false
+  const daily = record.daily
+  if (!daily || typeof daily !== 'object' || Array.isArray(daily)) return false
+  const dailyRecord = daily as Record<string, unknown>
+  if (typeof dailyRecord.date !== 'string') return false
+  if (typeof dailyRecord.count !== 'number' || !Number.isFinite(dailyRecord.count)) return false
+  return true
+}
+
 function aggregateLegacyStates(input: {
   stateDir: string
   extraStateFile?: string
@@ -204,11 +218,11 @@ function aggregateLegacyStates(input: {
   let lastRisk: CrawlState['lastRisk'] = null
   let lastRiskMs = Number.NEGATIVE_INFINITY
   for (const file of legacyStateFiles(input.stateDir, input.extraStateFile)) {
-    let legacy: Partial<CrawlState>
+    let legacy: CrawlState
     try {
       const parsed = JSON.parse(readFileSync(file, 'utf8')) as unknown
-      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) continue
-      legacy = parsed as Partial<CrawlState>
+      if (!isLegacyCrawlState(parsed)) continue
+      legacy = parsed
     } catch {
       continue
     }

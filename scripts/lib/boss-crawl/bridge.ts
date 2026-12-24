@@ -155,19 +155,35 @@ export const EXTRACT_JS = `(() => {
   ];
   const INDUSTRY_LIKE = /^(?:互联网|电子商务|金融|游戏|企业服务|教育培训|社交网络|医疗健康|生活服务|广告营销|软件开发|计算机软件|IT服务|信息技术|人工智能|大数据|云计算|信息安全|文化传媒|物流|房地产|汽车|零售|制造业|通信|电子|半导体|新能源|消费品|医疗|教育|咨询|人力资源服务|专业服务|非营利|政府|其他)$/i;
   const CITY_LIKE = /^(?:北京|上海|广州|深圳|杭州|成都|南京|武汉|西安|苏州|天津|重庆|长沙|郑州|青岛|厦门|合肥|福州|济南|大连|沈阳|宁波|东莞|无锡|佛山|珠海|昆明|哈尔滨|长春|石家庄|南昌|贵阳|南宁|太原|兰州|海口|银川|西宁|乌鲁木齐|呼和浩特|拉萨|香港|澳门|台北|全国)$/;
-  const SKILL_LIKE = /^(?:react|reactjs|vue|vuejs|angular|node(?:\\.?js)?|typescript|javascript|java|python|go|golang|c\\+\\+|c#|php|ruby|swift|kotlin|sql|mysql|redis|mongodb|docker|kubernetes|k8s|linux|git|html5?|css3?|sass|less|webpack|vite|babel|next\\.?js|nuxt|spring|springboot|django|flask|graphql|restful|微服务|分布式|高并发|前端|前端开发|后端|后端开发|全栈|移动端|客户端|服务端|算法|测试|自动化测试|运维|devops|产品经理|设计师|运营|销售|市场|财务|法务|数据分析|大数据|人工智能|机器学习|嵌入式)(?:开发|工程师)?$/i;
+  const SKILL_LIKE = /^(?:react|reactjs|reactnative|vue|vuejs|vue3|angular|angularjs|svelte|node(?:\\.?js)?|typescript|javascript|java|python|go|golang|rust|ruby|php|swift|kotlin|scala|c\\+\\+|c#|\\.net|sql|mysql|postgresql|postgres|oracle|mongodb|redis|elasticsearch|kafka|rabbitmq|docker|kubernetes|k8s|helm|linux|unix|git|bash|shell|nginx|html5?|css3?|sass|less|webpack|vite|babel|next\\.?js|nuxt|spring|springboot|springcloud|django|flask|fastapi|graphql|restful|tailwind(?:\\.?css)?|redux|jquery|微服务|分布式|高并发|前端|前端开发|后端|后端开发|全栈|移动端|客户端|服务端|算法|测试|自动化测试|运维|devops|产品经理|设计师|运营|销售|市场|财务|法务|数据分析|大数据|人工智能|机器学习|嵌入式|技术支持|客服|文员|行政|助理|实习生?)(?:开发|工程师)?$/i;
+  const STAGE_LIKE = /^(?:未融资|不需要融资|天使轮|种子轮|Pre-A轮|Pre-B轮|A\\+?轮|B\\+?轮|C\\+?轮|D\\+?轮及以上|E\\+?轮及以上|D轮及以上|已上市|战略融资|新三板|IPO)$/i;
+  const SCALE_LIKE = /^\\d+(?:-\\d+)?人(?:以上)?$/;
+  const ROLE_LIKE = /(?:工程师|开发|技术支持|运维|测试|设计|运营|销售|客服|助理|实习|会计|出纳|文员|行政|前台|教师|讲师|顾问|专员|经理|主管|总监|负责人|架构师|分析师)$/;
   const BENEFIT_LIKE = /(?:五险一金|六险一金|七险一金|带薪年假|带薪病假|年终奖|绩效奖金|节日福利|定期体检|弹性工作|免费班车|零食下午茶|股票期权|补充医疗|六险|七险|公积金|餐补|房补|交通补助|通讯补贴|双休|大小周)/;
+  const isCompanyMetaSegment = (segment) => {
+    const value = String(segment || '').trim();
+    if (!value) return false;
+    return SCALE_LIKE.test(value) || STAGE_LIKE.test(value) || INDUSTRY_LIKE.test(value);
+  };
+  const isCompanyMetaLine = (line) => {
+    const value = String(line || '').trim();
+    if (!value) return false;
+    if (isCompanyMetaSegment(value)) return true;
+    const parts = value.split(/[·|,，\\s]+/).map(s => s.trim()).filter(Boolean);
+    if (parts.length > 1 && parts.some(isCompanyMetaSegment)) return true;
+    return /(?:^|[^\\d])\\d+(?:-\\d+)?人(?:以上)?(?:$|[^\\d])/.test(value);
+  };
   const seen = new Set();
   const jobs = [];
   for (const a of anchors) {
     const cleanUrl = a.href.split('?')[0];
     if (seen.has(cleanUrl)) continue;
     seen.add(cleanUrl);
-    const title = (a.innerText || '').trim();
+    const title = visibleNodeText(a).replace(/\\s+/g, ' ').trim();
     if (!title || title === '查看更多信息') continue;
     let card = a.closest('li');
-    if (!card || (card.innerText || '').length < 10) card = a.closest('div[class*="job-card"]') || a.parentElement?.parentElement;
-    const lines = (card?.innerText || '').split('\\n').map(s => s.trim()).filter(Boolean);
+    if (!card || visibleNodeText(card).length < 10) card = a.closest('div[class*="job-card"]') || a.parentElement?.parentElement;
+    const lines = visibleNodeText(card).split('\\n').map(s => s.trim()).filter(Boolean);
     const pick = (re) => lines.find(l => re.test(l)) || '';
     const pickCompanyFromCard = () => {
       for (const selector of COMPANY_SELECTORS) {
@@ -186,12 +202,12 @@ export const EXTRACT_JS = `(() => {
     const isMetadataLine = (line) => {
       if (!line) return true;
       if (line === title || line === salaryRaw || line === cityLine || line === exp || line === degree) return true;
+      if (isCompanyMetaLine(line)) return true;
       if (/K|薪|面议|元/.test(line)) return true;
       if (line.includes('·')) return true;
       if (/年|经验不限|在校|应届/.test(line)) return true;
       if (/本科|大专|硕士|博士|学历不限|高中|中专/.test(line)) return true;
       if (/活跃|在线/.test(line)) return true;
-      if (/^\\d+(?:-\\d+)?人(?:以上)?$/.test(line)) return true;
       if (line === '招聘者') return true;
       return false;
     };
@@ -199,11 +215,13 @@ export const EXTRACT_JS = `(() => {
       const value = String(line || '').trim().replace(/\\s+/g, ' ');
       if (!value || value.length < 2 || value.length > 40) return false;
       if (isMetadataLine(value)) return false;
+      if (isCompanyMetaLine(value)) return false;
       if (/[\\u0000-\\u001f]/.test(value)) return false;
       if (/[\\uE000-\\uF8FF]/.test(value)) return false;
       if (CITY_LIKE.test(value)) return false;
       if (INDUSTRY_LIKE.test(value)) return false;
       if (SKILL_LIKE.test(value)) return false;
+      if (ROLE_LIKE.test(value)) return false;
       if (/^(?:软件|系统|平台|应用|游戏)?开发$/.test(value)) return false;
       if (BENEFIT_LIKE.test(value)) return false;
       if (/(?:先生|女士|小姐|老师)$/.test(value)) return false;
@@ -214,16 +232,30 @@ export const EXTRACT_JS = `(() => {
     };
     let company = pickCompanyFromCard();
     if (!company) {
-      const candidates = [];
-      const seenCandidates = new Set();
-      for (const line of lines) {
-        const value = String(line || '').trim().replace(/\\s+/g, ' ');
-        if (!value || seenCandidates.has(value)) continue;
-        if (!isCompanyCandidate(value)) continue;
-        seenCandidates.add(value);
-        candidates.push(value);
+      const candidateFlags = lines.map((line) => isCompanyCandidate(line));
+      const metaFlags = lines.map((line) => line !== title && isCompanyMetaLine(line));
+      const plausible = new Set();
+      let runStart = -1;
+      for (let index = 0; index <= lines.length; index += 1) {
+        const isCandidate = index < lines.length && candidateFlags[index];
+        if (isCandidate) {
+          if (runStart < 0) runStart = index;
+          continue;
+        }
+        if (runStart >= 0) {
+          const runEnd = index - 1;
+          const beforeMeta = runStart > 0 && metaFlags[runStart - 1];
+          const afterMeta = runEnd + 1 < lines.length && metaFlags[runEnd + 1];
+          if (beforeMeta || afterMeta) {
+            for (let item = runStart; item <= runEnd; item += 1) {
+              const value = String(lines[item] || '').trim().replace(/\\s+/g, ' ');
+              if (value) plausible.add(value);
+            }
+          }
+          runStart = -1;
+        }
       }
-      company = candidates.length === 1 ? candidates[0] : '';
+      company = plausible.size === 1 ? Array.from(plausible)[0] : '';
     }
     const salary = /[\\uE000-\\uF8FF]/.test(salaryRaw) ? '面议' : (salaryRaw || '面议');
     jobs.push({
@@ -239,7 +271,7 @@ export const EXTRACT_JS = `(() => {
       rawText: lines.join('；').slice(0, 2000)
     });
   }
-  const fullText = document.body?.innerText || '';
+  const fullText = visibleNodeText(document.body);
   const riskTexts = ${JSON.stringify(RISK_TEXTS)};
   const loginTexts = ${JSON.stringify(LOGIN_FORM_TEXTS)};
   let kind = 'ok';

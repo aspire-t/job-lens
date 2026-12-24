@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { describe, expect, it } from 'vitest'
@@ -49,6 +49,7 @@ import {
   createState,
   globalStatePath,
   isProcessed,
+  loadGlobalState,
   loadState,
   markProcessed,
   markRisk,
@@ -598,6 +599,99 @@ describe('BOSS 采集器', () => {
       expect(remainingQuota(resolved.state, 30)).toBe(15)
       expect(resolved.state.cooldownUntil).toBe('2026-12-24T13:00:00.000Z')
       expect(resolved.state.lastRisk).toMatchObject({ code: 'RISK_B', message: '较新风险' })
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('全局账本写入失败时不推进查询文件，重启不能跳过未完成扣减的接受路径', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'joblens-crawl-global-fail-'))
+    try {
+      const now = new Date()
+      const path = statePath(dir, '前端工程师', '上海')
+      const state = createState('前端工程师', '上海', 10, 30)
+      chargeDailyUsage(state, 29, now)
+      saveState(path, state, now)
+      expect(loadGlobalState(globalStatePath(dir), now)?.daily.count).toBe(29)
+
+      mkdirSync(`${globalStatePath(dir)}.tmp`)
+      chargeDailyUsage(state, 1, now)
+      expect(() => saveState(path, state, now)).toThrow()
+
+      expect(loadGlobalState(globalStatePath(dir), now)?.daily.count).toBe(29)
+      expect(loadState(path, now)?.daily.count).toBe(29)
+      const resolved = resolveCrawlState({
+        stateFile: path,
+        keyword: '前端工程师',
+        city: '上海',
+        limit: 10,
+        dailyLimit: 30,
+        resume: false,
+        now
+      })
+      expect(resolved.state.daily.count).toBe(29)
+      expect(remainingQuota(resolved.state, 30)).toBe(1)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('查询状态写入失败时全局账本仍保留已扣配额，重启后配额不回退', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'joblens-crawl-query-fail-'))
+    try {
+      const now = new Date()
+      const path = statePath(dir, '前端工程师', '上海')
+      const state = createState('前端工程师', '上海', 10, 30)
+      chargeDailyUsage(state, 29, now)
+      saveState(path, state, now)
+
+      mkdirSync(`${path}.tmp`)
+      chargeDailyUsage(state, 1, now)
+      expect(() => saveState(path, state, now)).toThrow()
+
+      expect(loadGlobalState(globalStatePath(dir), now)?.daily.count).toBe(30)
+      expect(loadState(path, now)?.daily.count).toBe(29)
+      const resolved = resolveCrawlState({
+        stateFile: path,
+        keyword: '前端工程师',
+        city: '上海',
+        limit: 10,
+        dailyLimit: 30,
+        resume: false,
+        now
+      })
+      expect(resolved.state.daily.count).toBe(30)
+      expect(remainingQuota(resolved.state, 30)).toBe(0)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('旧版扫描忽略匹配文件名但不符合状态结构的 JSON 对象', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'joblens-crawl-legacy-invalid-'))
+    try {
+      const now = new Date('2026-12-24T12:00:00.000Z')
+      const today = '2026-12-24'
+      writeFileSync(join(dir, 'boss-crawl-cccccccccccc.json'), JSON.stringify({
+        note: 'not a crawl state',
+        daily: { date: today, count: 30 },
+        cooldownUntil: '2026-12-24T13:00:00.000Z'
+      }), 'utf8')
+
+      const path = statePath(dir, '前端工程师', '上海')
+      const resolved = resolveCrawlState({
+        stateFile: path,
+        keyword: '前端工程师',
+        city: '上海',
+        limit: 10,
+        dailyLimit: 30,
+        resume: false,
+        now
+      })
+      expect(resolved.cooldownMs).toBe(0)
+      expect(resolved.state.cooldownUntil).toBeNull()
+      expect(resolved.state.daily).toEqual({ date: today, count: 0 })
+      expect(remainingQuota(resolved.state, 30)).toBe(30)
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }

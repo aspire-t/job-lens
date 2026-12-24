@@ -263,7 +263,7 @@ async function main() {
       if (remainingQuota(state, dailyLimit) <= 0) break
       const freshness = parseFreshness(job.rawText ?? job.description)
       const detail = job as VbcliRawJob & Pick<BossBatchItem, 'skills' | 'benefits' | 'recruiterName' | 'recruiterTitle'>
-      collected.push({
+      const item: BossBatchItem = {
         sourceUrl: job.sourceUrl,
         title: job.title,
         company: job.company,
@@ -278,10 +278,11 @@ async function main() {
         ...(detail.recruiterName !== undefined ? { recruiterName: detail.recruiterName } : {}),
         ...(detail.recruiterTitle !== undefined ? { recruiterTitle: detail.recruiterTitle } : {}),
         confirmed: true
-      })
-      collectedKeys.push(job.sourceUrl)
+      }
       chargeDailyUsage(state, 1)
       saveState(stateFile, state)
+      collected.push(item)
+      collectedKeys.push(job.sourceUrl)
     }
     state.pageCursor = round
     saveState(stateFile, state)

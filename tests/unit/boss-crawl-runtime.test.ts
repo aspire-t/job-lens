@@ -14,6 +14,8 @@ import {
 import {
   cooldownRemainingMs,
   globalStatePath,
+  loadGlobalState,
+  loadState,
   markRisk,
   resolveCrawlState,
   saveState,
@@ -45,6 +47,9 @@ if (command === 'tab-new') {
   process.exit(0)
 }
 if (command === 'exec') {
+  if (process.env.BLOCK_GLOBAL_TMP) {
+    try { fs.mkdirSync(process.env.BLOCK_GLOBAL_TMP, { recursive: true }) } catch {}
+  }
   let code = ''
   try { code = fs.readFileSync(0, 'utf8') } catch {}
   if (code.includes('scrollTop')) {
@@ -726,6 +731,58 @@ describe('BOSS 采集运行时风险与冷却', () => {
         daily: { count: number }
       }
       expect(afterRestart.daily.count).toBe(2)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('vbcli CLI 收集中全局账本写入失败时不推进查询文件，避免重启漏扣配额', () => {
+    const root = mkdtempSync(join(tmpdir(), 'joblens-vbcli-global-fail-'))
+    try {
+      const fake = writeFakeVbcli(root, 'jobs')
+      const stateDir = join(root, 'state')
+      const queryPath = statePath(stateDir, '前端工程师', '上海')
+      const { exitCode, stdout } = runVbcliCli([
+        '--keyword', '前端工程师',
+        '--city', '上海',
+        '--pages', '1',
+        '--limit', '5',
+        '--daily-limit', '5',
+        '--confirm', 'true',
+        '--state-dir', stateDir,
+        '--vbcli', fake
+      ], {
+        BLOCK_GLOBAL_TMP: `${globalStatePath(stateDir)}.tmp`
+      })
+      expect(exitCode).toBe(1)
+      const envelope = JSON.parse(stdout.trim()) as {
+        ok: boolean
+        error: { code: string } | null
+      }
+      expect(envelope.ok).toBe(false)
+      expect(envelope.error?.code).toBe('CRAWL_FAILED')
+      expect(loadGlobalState(globalStatePath(stateDir))?.daily.count).toBe(0)
+      expect(loadState(queryPath)?.daily.count).toBe(0)
+      rmSync(`${globalStatePath(stateDir)}.tmp`, { recursive: true, force: true })
+
+      const riskFake = writeFakeVbcli(root, 'risk')
+      const retry = runVbcliCli([
+        '--keyword', '前端工程师',
+        '--city', '上海',
+        '--pages', '1',
+        '--limit', '5',
+        '--daily-limit', '5',
+        '--confirm', 'true',
+        '--state-dir', stateDir,
+        '--vbcli', riskFake
+      ])
+      expect(retry.exitCode).toBe(1)
+      const retryEnvelope = JSON.parse(retry.stdout.trim()) as {
+        error: { code: string } | null
+        pagination: { remaining_quota: number }
+      }
+      expect(retryEnvelope.error?.code).toBe('RISK_DETECTED')
+      expect(retryEnvelope.pagination.remaining_quota).toBe(5)
     } finally {
       rmSync(root, { recursive: true, force: true })
     }
