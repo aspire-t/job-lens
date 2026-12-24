@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test'
 import { parseFreshness, parseFreshnessParts, type FreshnessFields } from '../../../src/lib/freshness'
+import { extractVisibleDetailData } from '../../../src/lib/visible-detail'
 import { classifyPageState, hasLoginWallText } from './risk'
 
 export type JobCard = FreshnessFields & {
@@ -19,10 +20,15 @@ export type JobDetail = FreshnessFields & {
   experience: string
   degree: string
   description: string
+  skills: string[]
+  benefits: string[]
+  recruiterName: string
+  recruiterTitle: string
 }
 
 type RawJobCard = Omit<JobCard, keyof FreshnessFields>
-type RawJobDetail = Omit<JobDetail, keyof FreshnessFields>
+type DetailBase = Pick<JobDetail, 'title' | 'company' | 'city' | 'salary' | 'experience' | 'degree'>
+type DetailVisible = Pick<JobDetail, 'description' | 'skills' | 'benefits' | 'recruiterName' | 'recruiterTitle'>
 
 export const DETAIL_STATUS_SELECTORS = [
   '.job-status',
@@ -139,7 +145,7 @@ export async function readScopedFreshness(page: Page): Promise<FreshnessFields> 
 
 export async function extractJobDetail(page: Page): Promise<JobDetail> {
   const freshness = await readScopedFreshness(page)
-  const detail = await page.evaluate((): RawJobDetail => {
+  const detail = await page.evaluate((): DetailBase => {
     const pick = (selectors: string[]) => {
       for (const selector of selectors) {
         const value = (document.querySelector(selector) as HTMLElement | null)?.textContent?.trim()
@@ -147,24 +153,17 @@ export async function extractJobDetail(page: Page): Promise<JobDetail> {
       }
       return ''
     }
-    const description = pick([
-      '.job-detail',
-      '.job-description',
-      '[class*="job-detail"]',
-      '[class*="job-description"]',
-      'article'
-    ]) || (document.body?.innerText ?? '').slice(0, 8000)
     return {
       title: pick(['h1', '.job-title', '[class*="job-title"]', '[class*="job-name"]']),
       company: pick(['.company-name', '[class*="company-name"]', '[class*="brand-name"]']),
       city: pick(['.job-address', '[class*="job-address"]', '[class*="location"]', '[class*="city"]']),
       salary: pick(['.salary', '[class*="salary"]', '[class*="job-salary"]']),
       experience: pick(['.job-experience', '[class*="experience"]']),
-      degree: pick(['.job-degree', '[class*="degree"]']),
-      description
+      degree: pick(['.job-degree', '[class*="degree"]'])
     }
   })
-  return { ...detail, ...freshness }
+  const visible = await page.evaluate(extractVisibleDetailData as unknown as () => DetailVisible)
+  return { ...detail, ...visible, ...freshness }
 }
 
 export function isDetailUsable(detail: JobDetail) {

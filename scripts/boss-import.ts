@@ -1,7 +1,7 @@
-import { chromium, type Page } from '@playwright/test'
+import { chromium } from '@playwright/test'
 import { mkdirSync } from 'fs'
 import { resolve } from 'path'
-import { readScopedFreshness } from './lib/boss-crawl/selectors'
+import { extractJobDetail } from './lib/boss-crawl/selectors'
 
 type Args = {
   url: string
@@ -30,29 +30,6 @@ function parseArgs(): Args {
     confirmed: params.get('confirm') === 'true',
     auto: params.get('auto') === 'true'
   }
-}
-
-function text(page: Page, selectors: string[]) {
-  return page.evaluate((items) => {
-    for (const selector of items) {
-      const element = document.querySelector(selector)
-      const value = element?.textContent?.trim()
-      if (value) return value
-    }
-    return ''
-  }, selectors)
-}
-
-async function extractJob(page: Page) {
-  const title = await text(page, ['h1', '.job-title', '[class*="job-title"]', '[class*="job-name"]'])
-  const company = await text(page, ['.company-name', '[class*="company-name"]', '[class*="brand-name"]'])
-  const salary = await text(page, ['.salary', '[class*="salary"]', '[class*="job-salary"]'])
-  const city = await text(page, ['.job-address', '[class*="job-address"]', '[class*="location"]', '[class*="city"]'])
-  const experience = await text(page, ['.job-experience', '[class*="experience"]'])
-  const degree = await text(page, ['.job-degree', '[class*="degree"]'])
-  const description = await text(page, ['.job-detail', '.job-description', '[class*="job-detail"]', '[class*="job-description"]', 'article'])
-  const freshness = await readScopedFreshness(page)
-  return { title, company, city, salary, experience, degree, description, ...freshness }
 }
 
 async function postJson(url: string, body: unknown, cookie?: string) {
@@ -85,6 +62,9 @@ async function main() {
     headless: false,
     viewport: { width: 1365, height: 900 }
   })
+  await context.addInitScript(() => {
+    Object.assign(globalThis, { __name: (fn: unknown) => fn })
+  })
   const page = context.pages()[0] ?? await context.newPage()
   await page.goto(args.url, { waitUntil: 'domcontentloaded' })
   if (args.auto) {
@@ -93,7 +73,7 @@ async function main() {
     console.log('请在浏览器中确认已登录 BOSS 直聘且职位详情可见，然后在终端按回车继续。')
     await new Promise<void>((resolve) => process.stdin.once('data', () => resolve()))
   }
-  const job = await extractJob(page)
+  const job = await extractJobDetail(page)
   await context.close()
 
   if (!job.title || !job.company || !job.description) {
@@ -118,6 +98,10 @@ async function main() {
     experience: job.experience || '未注明',
     degree: job.degree || '未注明',
     description: job.description,
+    skills: job.skills,
+    benefits: job.benefits,
+    recruiterName: job.recruiterName,
+    recruiterTitle: job.recruiterTitle,
     publishStatus: job.publishStatus,
     postedAt: job.postedAt,
     hrActiveLabel: job.hrActiveLabel,

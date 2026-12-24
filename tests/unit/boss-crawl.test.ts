@@ -7,6 +7,37 @@ import { parseFreshnessParts, parseHrActiveLabel } from '../../src/lib/freshness
 import { jitteredDelay } from '../../scripts/lib/boss-crawl/pacing'
 import { classifyPageState } from '../../scripts/lib/boss-crawl/risk'
 import { extractJobDetail, hasRiskSignal, isDetailUsable, withFreshness } from '../../scripts/lib/boss-crawl/selectors'
+
+type FakeElement = {
+  textContent: string
+  innerText: string
+  hidden?: boolean
+  style?: { display?: string; visibility?: string }
+  getAttribute: (name: string) => string | null
+  querySelector: (selector: string) => FakeElement | null
+}
+
+function fakeElement(
+  text: string,
+  options: { hidden?: boolean; display?: string; visibility?: string } = {}
+): FakeElement {
+  return {
+    textContent: text,
+    innerText: text,
+    hidden: options.hidden,
+    style: { display: options.display, visibility: options.visibility },
+    getAttribute: () => null,
+    querySelector: () => null
+  }
+}
+
+function fakeDocument(map: Record<string, FakeElement[]>) {
+  return {
+    body: { innerText: '' },
+    querySelectorAll: (selector: string) => map[selector] ?? [],
+    querySelector: (selector: string) => map[selector]?.[0] ?? null
+  }
+}
 import {
   cooldownRemainingMs,
   createState,
@@ -167,6 +198,104 @@ describe('BOSS 采集器', () => {
     }
   })
 
+  it('详情提取分类技能与福利标签、过滤噪声并归一化超长/重复标签', async () => {
+    const longTag = `React${'超长标签'.repeat(20)}`
+    const doc = fakeDocument({
+      '.job-tags .tag-all span': [
+        fakeElement('React'),
+        fakeElement('TypeScript'),
+        fakeElement('五险一金'),
+        fakeElement('带薪年假'),
+        fakeElement('竞争力分析'),
+        fakeElement('职位描述')
+      ],
+      '.job-keyword-list span': [
+        fakeElement(' react '),
+        fakeElement('五险一金'),
+        fakeElement(longTag),
+        fakeElement(longTag)
+      ]
+    })
+    const originalDocument = (globalThis as { document?: unknown }).document
+    ;(globalThis as { document?: unknown }).document = doc
+    try {
+      const page = { evaluate: async (fn: (arg?: unknown) => unknown, arg?: unknown) => fn(arg) }
+      const detail = await extractJobDetail(page as never)
+      expect(detail.skills).toContain('React')
+      expect(detail.skills).toContain('TypeScript')
+      expect(detail.skills).toContain('react')
+      expect(detail.skills.filter((tag) => tag.toLowerCase() === 'react')).toHaveLength(2)
+      expect(detail.skills).toContain(longTag.slice(0, 40))
+      expect(detail.skills.filter((tag) => tag === longTag.slice(0, 40))).toHaveLength(1)
+      expect(detail.benefits).toEqual(['五险一金', '带薪年假'])
+      expect(detail.skills).not.toContain('竞争力分析')
+      expect(detail.skills).not.toContain('职位描述')
+      expect(detail.benefits).not.toContain('竞争力分析')
+    } finally {
+      ;(globalThis as { document?: unknown }).document = originalDocument
+    }
+  })
+
+  it('多个 .job-sec 时只取含职位描述的主体并截断竞争力分析与安全提示', async () => {
+    const otherSection = fakeElement(`任职要求\n${'负责其他模块与协作。'.repeat(30)}`)
+    const mainSection = fakeElement(
+      '职位描述\n负责前端架构与组件建设，熟悉 React 与 TypeScript。\n竞争力分析\n候选人竞争力一般\nBOSS安全提示\n请勿向招聘方支付费用'
+    )
+    const doc = fakeDocument({
+      '.job-title': [fakeElement('前端工程师')],
+      '.company-name': [fakeElement('星环科技')],
+      '.job-sec': [otherSection, mainSection],
+      '.job-detail-section': [fakeElement('公司介绍\n星环科技专注基础软件')]
+    })
+    const originalDocument = (globalThis as { document?: unknown }).document
+    ;(globalThis as { document?: unknown }).document = doc
+    try {
+      const page = { evaluate: async (fn: (arg?: unknown) => unknown, arg?: unknown) => fn(arg) }
+      const detail = await extractJobDetail(page as never)
+      expect(detail.description).toContain('负责前端架构与组件建设')
+      expect(detail.description).not.toContain('任职要求')
+      expect(detail.description).not.toContain('竞争力分析')
+      expect(detail.description).not.toContain('候选人竞争力一般')
+      expect(detail.description).not.toContain('BOSS安全提示')
+      expect(detail.description).not.toContain('请勿向招聘方支付费用')
+    } finally {
+      ;(globalThis as { document?: unknown }).document = originalDocument
+    }
+  })
+
+  it('详情从可见节点读取招聘者，缺失时返回空字符串', async () => {
+    const docWithRecruiter = fakeDocument({
+      '.job-title': [fakeElement('前端工程师')],
+      '.company-name': [fakeElement('星环科技')],
+      '.job-boss-info .boss-name': [fakeElement('王女士')],
+      '.job-boss-info .boss-title': [fakeElement('招聘经理')],
+      '.job-boss-info': [fakeElement('王女士\n招聘经理\n3日内活跃')]
+    })
+    const docWithoutRecruiter = fakeDocument({
+      '.job-title': [fakeElement('前端工程师')],
+      '.company-name': [fakeElement('星环科技')],
+      '.boss-name': [fakeElement('隐藏姓名', { hidden: true })],
+      '.boss-title': [fakeElement('隐藏职位', { visibility: 'hidden' })]
+    })
+    const originalDocument = (globalThis as { document?: unknown }).document
+    const page = { evaluate: async (fn: (arg?: unknown) => unknown, arg?: unknown) => fn(arg) }
+    try {
+      ;(globalThis as { document?: unknown }).document = docWithRecruiter
+      const withRecruiter = await extractJobDetail(page as never)
+      expect(withRecruiter.recruiterName).toBe('王女士')
+      expect(withRecruiter.recruiterTitle).toBe('招聘经理')
+
+      ;(globalThis as { document?: unknown }).document = docWithoutRecruiter
+      const withoutRecruiter = await extractJobDetail(page as never)
+      expect(withoutRecruiter.recruiterName).toBe('')
+      expect(withoutRecruiter.recruiterTitle).toBe('')
+      expect(withoutRecruiter.skills).toEqual([])
+      expect(withoutRecruiter.benefits).toEqual([])
+    } finally {
+      ;(globalThis as { document?: unknown }).document = originalDocument
+    }
+  })
+
   it('不把在线简历误识别为 HR 在线', () => {
     expect(parseHrActiveLabel('在线简历')).toBeNull()
     expect(parseHrActiveLabel('在线')).toBe('在线')
@@ -186,12 +315,20 @@ describe('BOSS 采集器', () => {
       experience: '3-5年',
       degree: '本科',
       description: '负责前端架构与组件建设，熟悉 React 与 TypeScript。',
+      skills: ['React', 'TypeScript'],
+      benefits: ['五险一金'],
+      recruiterName: '王女士',
+      recruiterTitle: '招聘经理',
       publishStatus: 'unknown',
       postedAt: null,
       hrActiveLabel: null
     })).toBe(true)
     expect(isDetailUsable({
       title: '', company: '', city: '', salary: '', experience: '', degree: '', description: '短',
+      skills: [],
+      benefits: [],
+      recruiterName: '',
+      recruiterTitle: '',
       publishStatus: 'unknown',
       postedAt: null,
       hrActiveLabel: null

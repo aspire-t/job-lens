@@ -38,15 +38,6 @@ class CliError extends Error {
   }
 }
 
-type OptionalDetailFields = {
-  skills?: string[]
-  benefits?: string[]
-  recruiterName?: string | null
-  recruiterTitle?: string | null
-}
-
-type CollectedBossItem = BossBatchItem & OptionalDetailFields
-
 const HELP_TEXT = `用法：npm run crawl:boss:vbcli -- --keyword "前端工程师" --city "上海" --confirm true [选项]
 
 选项：
@@ -205,7 +196,7 @@ async function main() {
   const effectiveLimit = Math.min(args.limit, quota)
   saveState(stateFile, state)
 
-  const collected: CollectedBossItem[] = []
+  const collected: BossBatchItem[] = []
   const collectedKeys: string[] = []
   let cookie = ''
   let filteredOut = 0
@@ -259,7 +250,7 @@ async function main() {
     skippedExisting += selection.skippedExisting
     for (const job of selection.selected) {
       const freshness = parseFreshness(job.rawText ?? job.description)
-      const detail = job as VbcliRawJob & OptionalDetailFields
+      const detail = job as VbcliRawJob & Pick<BossBatchItem, 'skills' | 'benefits' | 'recruiterName' | 'recruiterTitle'>
       collected.push({
         sourceUrl: job.sourceUrl,
         title: job.title,

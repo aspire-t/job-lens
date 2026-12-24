@@ -1,3 +1,5 @@
+import { extractVisibleDetail, type VisibleJob } from './visible-detail'
+
 const RISK_TEXTS = [
   '安全验证', '请输入验证码', '验证码错误', '图形验证码', '滑动验证',
   '滑块验证', '访问频繁', '操作过于频繁', '请稍后再试'
@@ -10,19 +12,6 @@ const DETAIL_HR_SELECTORS = [
   '.job-boss-info', '.boss-info', '.job-detail-boss',
   '[class*="boss-info"]', '[class*="recruiter"]', '[class*="job-boss"]'
 ]
-
-type VisibleJob = {
-  sourceUrl: string
-  title: string
-  company: string
-  city: string
-  salary: string
-  description: string
-  publishStatus?: 'new' | 'recruiting' | 'unknown'
-  postedAt?: string | null
-  hrActiveLabel?: string | null
-  confirmed: true
-}
 
 function parseFreshnessParts(
   statusText: string,
@@ -93,15 +82,20 @@ function normalize(
 }
 
 function readDetail(): VisibleJob | null {
-  const description = pick(document, [
-    '.job-detail', '.job-description', '[class*="job-detail"]',
-    '[class*="job-description"]', 'article'
-  ]) || (document.body?.innerText ?? '').slice(0, 8000)
+  const detail = extractVisibleDetail(document)
   const freshness = parseFreshnessParts(
     pick(document, DETAIL_STATUS_SELECTORS),
     pick(document, DETAIL_HR_SELECTORS)
   )
-  return normalize(document, location.href, description, freshness)
+  const job = normalize(document, location.href, detail.description, freshness)
+  if (!job) return null
+  return {
+    ...job,
+    skills: detail.skills,
+    benefits: detail.benefits,
+    recruiterName: detail.recruiterName,
+    recruiterTitle: detail.recruiterTitle
+  }
 }
 
 function readCards(): { jobs: VisibleJob[]; skipped: number } {
