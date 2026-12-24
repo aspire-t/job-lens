@@ -23,7 +23,7 @@ export type OptionData = {
   fromLibrary: number
 }
 
-const presetKeywords = [
+export const presetKeywords = [
   '前端', '后端', '全栈', '移动开发', '桌面开发', '测试', '运维', '技术支持', '安全', '人工智能',
   '算法', '数据', '产品', '设计', '项目管理', '架构师', '技术总监', '销售', '运营', '人力资源',
   '财务', '法律', '教育', '医疗', '游戏', '嵌入式', '硬件', '芯片', '物联网', '机器人',
@@ -31,7 +31,7 @@ const presetKeywords = [
   '数据开发', '数据仓库', '产品经理', '交互设计', '视觉设计', '用户研究', '增长', '供应链'
 ]
 
-const presetSkills = [
+export const presetSkills = [
   'React', 'TypeScript', 'JavaScript', 'Vue', 'Angular', 'Node.js', 'Next.js', 'HTML', 'CSS', 'Tailwind CSS',
   'Python', 'Go', 'Java', 'Kotlin', 'Swift', 'C++', 'C#', 'Rust', 'PHP', 'Ruby', 'SQL', 'NoSQL',
   'PostgreSQL', 'MySQL', 'Redis', 'MongoDB', 'Elasticsearch', 'Kafka', 'RabbitMQ', 'Docker', 'Kubernetes',
@@ -42,7 +42,7 @@ const presetSkills = [
   '自动化测试', '性能测试', '安全测试', '渗透测试', 'DevOps', 'SRE', '监控告警'
 ]
 
-const presetCities = [
+export const presetCities = [
   '北京', '上海', '广州', '深圳', '杭州', '成都', '武汉', '南京', '苏州', '重庆', '西安', '天津',
   '长沙', '郑州', '青岛', '厦门', '福州', '合肥', '济南', '大连', '沈阳', '昆明', '宁波', '无锡',
   '佛山', '东莞', '珠海', '香港', '新加坡', '远程'

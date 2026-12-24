@@ -6,6 +6,7 @@ import { Radar, LogOut } from 'lucide-react'
 
 const links = [
   { href: '/jobs', label: '岗位看板' },
+  { href: '/insights', label: '岗位洞察' },
   { href: '/preferences', label: '偏好匹配' },
   { href: '/watchlist', label: '监控中心' }
 ]
