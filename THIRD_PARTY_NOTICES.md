@@ -14,6 +14,7 @@
 - 搜索筛选参数与本地公司过滤的解析、匹配思路（用于 `scripts/lib/boss-crawl/query.ts` 的筛选编码、逗号/全角逗号/顿号分隔与部分匹配）。
 - 职位详情页可见区域的分区方式，以及技能/福利标签分类思路（用于 `src/lib/visible-detail.ts` 的可见详情字段提取与归类）。
 - 本地运行摘要与求职提示词的组织思路（用于 `scripts/lib/boss-crawl/query.ts` 的 `summary` 字段与 `src/lib/insights.ts` 的本地统计提示词）。
+- 一键环境检查与跨轮新增标记的合规思路（用于 `scripts/lib/boss-crawl/check.ts` 的自检报告与 `scripts/lib/boss-crawl/diff.ts` 的 `is_new` / `--diff-base` 基准对比；均未引入 CDP 直连或隐藏 API 捕获，仅读取可见 DOM 与本机快照）。
 
 ### 明确未引入的技术与能力
 

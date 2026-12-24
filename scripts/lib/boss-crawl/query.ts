@@ -229,6 +229,8 @@ export type BossCliArgs = {
   vbcli: string
   company?: string
   filters: BossCliFilters
+  check: boolean
+  diffBase?: string
   help: boolean
 }
 
@@ -270,7 +272,8 @@ export function parseBossCliArgs(
   }
   const filters: BossCliFilters = {}
   const help = params.get('help') === 'true'
-  if (!help) {
+  const check = params.get('check') === 'true'
+  if (!help && !check) {
     for (const key of BOSS_FILTER_KEYS) {
       const raw = params.get(key)
       if (raw === undefined) continue
@@ -294,6 +297,8 @@ export function parseBossCliArgs(
     vbcli: params.get('vbcli') ?? 'vbcli',
     company: params.get('company'),
     filters,
+    check,
+    diffBase: params.get('diff-base') ?? undefined,
     help
   }
 }

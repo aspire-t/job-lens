@@ -23,7 +23,7 @@ import {
   createState
 } from '../../scripts/lib/boss-crawl/state'
 import { execFileSync } from 'child_process'
-import { chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
+import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join, resolve } from 'path'
 
@@ -824,4 +824,156 @@ describe('BOSS 采集运行时风险与冷却', () => {
       rmSync(root, { recursive: true, force: true })
     }
   })
+
+  it('vbcli CLI --check 输出结构化自检且不写状态', () => {
+    const root = mkdtempSync(join(tmpdir(), 'joblens-vbcli-check-'))
+    try {
+      const fake = writeFakeVbcli(root, 'jobs')
+      const stateDir = join(root, 'state')
+      const { exitCode, stdout } = runVbcliCli([
+        '--check',
+        '--keyword', '前端工程师',
+        '--city', '上海',
+        '--state-dir', stateDir,
+        '--vbcli', fake
+      ])
+      expect(exitCode).toBe(0)
+      const envelope = JSON.parse(stdout.trim()) as {
+        ok: boolean
+        command: string
+        data: { checks: Array<{ name: string; ok: boolean }> }
+      }
+      expect(envelope.ok).toBe(true)
+      expect(envelope.command).toBe('crawl:boss:check')
+      expect(envelope.data.checks.map((item) => item.name)).toEqual(['vbcli', 'daemon', 'extension', 'boss_login'])
+      expect(envelope.data.checks.every((item) => item.ok)).toBe(true)
+      expect(existsSync(stateDir)).toBe(false)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('vbcli CLI --check 在 vbcli 不可用时返回失败信封', () => {
+    const root = mkdtempSync(join(tmpdir(), 'joblens-vbcli-check-fail-'))
+    try {
+      const { exitCode, stdout } = runVbcliCli([
+        '--check',
+        '--vbcli', join(root, 'missing-vbcli')
+      ])
+      expect(exitCode).toBe(1)
+      const envelope = JSON.parse(stdout.trim()) as {
+        ok: boolean
+        error: { code: string } | null
+        data: { checks: Array<{ name: string; ok: boolean }> }
+      }
+      expect(envelope.ok).toBe(false)
+      expect(envelope.error?.code).toBe('CHECK_FAILED')
+      expect(envelope.data.checks.find((item) => item.name === 'vbcli')?.ok).toBe(false)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('vbcli CLI --diff-base 缺失时在采集前报错', () => {
+    const root = mkdtempSync(join(tmpdir(), 'joblens-vbcli-diffbase-'))
+    try {
+      const fake = writeFakeVbcli(root, 'jobs')
+      const { exitCode, stdout } = runVbcliCli([
+        '--keyword', '前端工程师',
+        '--city', '上海',
+        '--diff-base', join(root, 'missing.json'),
+        '--confirm', 'true',
+        '--state-dir', join(root, 'state'),
+        '--vbcli', fake
+      ])
+      expect(exitCode).toBe(1)
+      const envelope = JSON.parse(stdout.trim()) as { ok: boolean; error: { code: string } | null }
+      expect(envelope.ok).toBe(false)
+      expect(envelope.error?.code).toBe('DIFF_BASE_NOT_FOUND')
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('vbcli CLI 采集结果标记 is_new 并保存快照供下轮对比', async () => {
+    const { spawn } = await import('child_process')
+    const { createServer } = await import('http')
+    const server = createServer((req, res) => {
+      let body = ''
+      req.on('data', (chunk) => { body += chunk })
+      req.on('end', () => {
+        res.setHeader('content-type', 'application/json')
+        if (req.url === '/api/auth/login') {
+          res.setHeader('set-cookie', 'joblens_session=test; Path=/')
+          res.end(JSON.stringify({ user: { id: 'u1', email: 'demo@joblens.local' } }))
+          return
+        }
+        if (req.url === '/api/imports/boss/batch') {
+          const items = (JSON.parse(body || '{}') as { items?: unknown[] }).items ?? []
+          res.end(JSON.stringify({
+            ok: true,
+            results: items.map((_, index) => ({ status: 'imported', jobId: `job-${index}`, score: 80 })),
+            counts: { imported: items.length, duplicate: 0, failed: 0 },
+            warnings: []
+          }))
+          return
+        }
+        res.statusCode = 404
+        res.end('{}')
+      })
+    })
+    await new Promise<void>((done) => server.listen(0, '127.0.0.1', () => done()))
+    const address = server.address()
+    const port = typeof address === 'object' && address ? address.port : 0
+    const runAsync = (args: string[]) => new Promise<{ exitCode: number; stdout: string }>((done) => {
+      const child = spawn(
+        resolve(process.cwd(), 'node_modules/.bin/tsx'),
+        [resolve(process.cwd(), 'scripts/boss-vbcli-crawl.ts'), ...args]
+      )
+      let stdout = ''
+      child.stdout.on('data', (chunk: Buffer) => { stdout += chunk.toString('utf8') })
+      child.on('close', (code: number | null) => done({ exitCode: code ?? 1, stdout }))
+    })
+    const root = mkdtempSync(join(tmpdir(), 'joblens-vbcli-isnew-'))
+    try {
+      const fake = writeFakeVbcli(root, 'jobs')
+      const stateDir = join(root, 'state')
+      const baseArgs = [
+        '--keyword', '前端工程师',
+        '--city', '上海',
+        '--pages', '1',
+        '--limit', '5',
+        '--throttle', '1000',
+        '--confirm', 'true',
+        '--state-dir', stateDir,
+        '--api', `http://127.0.0.1:${port}`,
+        '--vbcli', fake
+      ]
+      // 首次运行无历史快照，自动基准为空，全部 is_new=true，并生成当天快照
+      const first = await runAsync(baseArgs)
+      expect(first.exitCode).toBe(0)
+      const firstEnvelope = JSON.parse(first.stdout.trim()) as {
+        ok: boolean
+        data: { results: Array<{ isNew: boolean }>; diff: { newCount: number; existingCount: number; snapshot_file: string } }
+      }
+      expect(firstEnvelope.ok).toBe(true)
+      expect(firstEnvelope.data.results.every((item) => item.isNew)).toBe(true)
+      expect(firstEnvelope.data.diff.newCount).toBe(2)
+      expect(firstEnvelope.data.diff.snapshot_file).toBeTruthy()
+
+      // 以第一轮快照为基准，第二轮全部 is_new=false
+      const second = await runAsync([...baseArgs, '--diff-base', firstEnvelope.data.diff.snapshot_file])
+      expect(second.exitCode).toBe(0)
+      const secondEnvelope = JSON.parse(second.stdout.trim()) as {
+        data: { results: Array<{ isNew: boolean }>; diff: { newCount: number; existingCount: number } }
+      }
+      expect(secondEnvelope.data.results.every((item) => item.isNew === false)).toBe(true)
+      expect(secondEnvelope.data.diff.newCount).toBe(0)
+      expect(secondEnvelope.data.diff.existingCount).toBe(2)
+    } finally {
+      server.closeAllConnections()
+      await new Promise<void>((done) => server.close(() => done()))
+      rmSync(root, { recursive: true, force: true })
+    }
+  }, 30000)
 })

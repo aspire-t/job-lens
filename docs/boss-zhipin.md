@@ -51,6 +51,17 @@ BOSS 直聘没有面向第三方的公开职位搜索与详情批量导出 API�
 
 前置条件：真实 Chrome 已登录 BOSS 直聘，且 `vagent-bridge` 扩展已连接（`vbcli status` 显示 `ready`）。
 
+采集前可先一键自检（只读，不采集、不写状态、不计配额），逐项检查 `vbcli`、daemon、扩展连接与 BOSS 登录态：
+
+```bash
+npm run crawl:boss:vbcli -- --check
+npm run crawl:boss:vbcli -- --check --keyword "前端工程师" --city "上海"
+```
+
+自检返回 `command: "crawl:boss:check"` 的结构化信封，`data.checks` 列出每项的 `name`、`ok`、`detail`；任一项为 `false` 时 `error.code` 为 `CHECK_FAILED` 并给出处理提示。
+
+开始采集：
+
 ```bash
 npm run crawl:boss:vbcli -- --keyword "前端工程师" --city "上海" --pages 2 --confirm true
 ```
@@ -103,6 +114,8 @@ npm run crawl:boss:vbcli -- \
 
 `skipped_existing` 与 `filtered_out` 按每轮当前展示的卡片累计统计；由于滚动加载后的 DOM 可能包含之前轮次的累计卡片，同一卡片可能在多轮被重复看到并重复计数。
 
+**跨轮新增标记 `is_new` 与 `--diff-base`**：每次成功采集后，会把本轮岗位链接按「关键词/城市/公司/筛选 + 日期」保存为当天快照（同一天多轮覆盖同一份，折叠为一轮）。下一轮采集默认与同条件、日期早于本轮的最近一份历史快照对比，为每条结果标注 `isNew`；也可用 `--diff-base <文件>` 显式指定对比基准（支持 JSON 数组、对象或含 `results`/`items`/`jobs` 的嵌套结构，按 `sourceUrl` 规范化去查询参数后比对）。输出 `data.diff` 包含 `baselineSource`、`baselineCount`、`newCount`、`existingCount`、`snapshot_file`，`data.results` 每条带 `isNew`。首次采集或当天无历史基准时全部 `isNew: true`；`--diff-base` 指向不存在或空基准文件会分别以 `DIFF_BASE_NOT_FOUND` / `DIFF_BASE_EMPTY` 立即失败。
+
 单批提交上限 30 条、默认与硬上限每日配额均为 30 条：`--limit` 与 `--daily-limit` 只接受 1-30，超过 30 会在启动浏览器、读取状态或消耗配额前以 `LIMIT_EXCEEDED` 拒绝，不会产生超过 30 的有效上限或配额。每日配额在卡片被接受进入采集时按条立即扣减并持久化到全局账本，与后续导入成功、重复、失败、风控中断或进程重启无关；被本地过滤或已处理跳过的卡片不扣减，接受上限始终受剩余配额约束不会低于 0。带断点续跑（`--resume true`）、风险停止与统一 JSON 信封输出。`--throttle` 最小 1000 毫秒，实际等待会带随机抖动且不低于 1 秒；触发风控后会写入 30 分钟全局冷却并拒绝立即续跑（即使更换关键词或城市）。当日已用配额与冷却跨重启、跨关键词/城市/筛选全局共享。批量搜索采集只读取当前可见搜索页的卡片 DOM 文本，不自动打开详情页、不调用隐藏详情接口；详情增强字段只在用户已主动打开详情页并通过扩展读取时从可见 DOM 获取。薪资因 BOSS 字体加密，采集时兜底为「面议」，不尝试破解字体。新鲜度字段只来自可见卡片文本。
 
 ### 3.3 关键词搜索批量采集（Playwright 驱动，已禁用）
@@ -119,6 +132,7 @@ npm run crawl:boss:vbcli -- \
 - `--state-dir` 指定状态目录，默认 `./.boss-crawl`，不保存 Cookie、Token、简历或 JD 原文。
 - 查询进度文件路径按 `keyword|city` 计算（SHA-256 前 12 位），只保存关键词、城市、页码、已处理链接与失败项，不包含筛选参数或 `--company`；`--resume true` 仅在相同关键词/城市续跑该查询进度。
 - 当日已用配额与风控冷却/风险锁存分离到同一状态目录的全局文件 `boss-crawl-global.json`，跨重启、跨关键词/城市/筛选共享，仅在日期变化时归零已用配额；因此更换关键词、城市或筛选无法绕过每日 30 条配额或 30 分钟冷却。首次创建全局文件前若该文件尚不存在，会扫描同目录全部旧版按查询划分的状态文件，汇总当日已用配额（最多 30）并保留最新/最强冷却与最近风控记录后写入全局账本；全局账本一旦存在即以其为准，不再合并旧版文件。
+- 跨轮对比快照文件名为 `boss-diff-snapshot-<查询哈希>-<YYYY-MM-DD>.json`，与状态同目录，只保存岗位链接与 `isNew` 标记，不含 Cookie、Token、简历或 JD 原文；同一天多轮覆盖同一份文件。
 - 状态目录不应提交到 Git，也不要分享其中的本机运行记录。
 
 ## 5. 数据边界

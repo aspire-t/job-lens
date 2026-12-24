@@ -10,7 +10,17 @@ import {
   type CrawlStopReason,
   type VbcliRawJob
 } from './lib/boss-crawl/bridge'
+import { buildCheckReport, parseVbcliStatus } from './lib/boss-crawl/check'
 import { resolveBossCityCode } from './lib/boss-crawl/cities'
+import {
+  buildDiffSnapshot,
+  emptyBaseline,
+  findDiffBaseline,
+  markNewJobs,
+  readDiffBaselineFromFile,
+  saveDiffSnapshot,
+  type DiffBaseline
+} from './lib/boss-crawl/diff'
 import { buildEnvelope } from './lib/boss-crawl/envelope'
 import { jitteredDelay } from './lib/boss-crawl/pacing'
 import {
@@ -42,8 +52,10 @@ class CliError extends Error {
 }
 
 const HELP_TEXT = `用法：npm run crawl:boss:vbcli -- --keyword "前端工程师" --city "上海" --confirm true [选项]
+      npm run crawl:boss:vbcli -- --check [--keyword "前端工程师" --city "上海"]
 
 选项：
+  --check                     一键自检：vbcli、daemon、扩展连接与 BOSS 登录态（只读，不采集）
   --keyword <关键词>          搜索关键词（必填）
   --city <城市|9位代码>       城市中文名或 BOSS 城市代码，默认 全国
   --company <公司名...>       本地公司过滤，支持逗号/全角逗号/顿号分隔部分匹配，不写入配额
@@ -59,6 +71,7 @@ const HELP_TEXT = `用法：npm run crawl:boss:vbcli -- --keyword "前端工程�
   --daily-limit <1-30>        每日配额，默认 30（超过 30 会被拒绝）
   --state-dir <目录>          断点目录，默认 ./.boss-crawl
   --resume true               断点续跑
+  --diff-base <文件>          指定对比基准 JSON（默认自动取同条件最近历史快照）
   --api <地址> --email <邮箱> --invite <邀请码> --vbcli <命令>
   --confirm true              必填，确认由你主动触发采集
   --help                      显示本帮助
@@ -161,6 +174,59 @@ function waitJittered(ms: number) {
   return throttle(Math.max(1000, jitteredDelay(ms)))
 }
 
+function runCheck(args: BossCliArgs) {
+  const statusResult = vbcli(args.vbcli, ['status'])
+  const statusText = (data: unknown) =>
+    typeof data === 'string' ? data : data && typeof data === 'object' ? JSON.stringify(data) : ''
+  let statusRaw = statusResult.ok ? statusText(statusResult.data) : (statusResult.error ?? '')
+  let status = parseVbcliStatus(statusRaw)
+  const vbcliError = statusResult.ok ? null : (statusResult.error ?? 'vbcli 执行失败')
+
+  if (!status.daemonRunning && !vbcliError) {
+    vbcli(args.vbcli, ['daemon', '--workspace', 'user'])
+    const retried = vbcli(args.vbcli, ['status'])
+    statusRaw = retried.ok ? statusText(retried.data) : ''
+    status = parseVbcliStatus(statusRaw)
+  }
+
+  let loginSignal: { kind: string; reason: string | null } | null = null
+  let cardCount: number | undefined
+  if (status.extensionConnected && status.extensionReady) {
+    const cityCode = resolveBossCityCode(args.city)
+    const keyword = args.keyword || '前端工程师'
+    const url = searchUrl(keyword, cityCode, 1, {})
+    const opened = vbcli(args.vbcli, ['tab-new', url])
+    if (opened.ok) {
+      const view = vbcli(args.vbcli, ['exec', '--stdin'], EXTRACT_JS)
+      if (view.ok) {
+        const raw = typeof view.data === 'string' ? view.data : JSON.stringify(view.data)
+        const parsed = JSON.parse(raw) as Record<string, unknown>
+        const signal = viewSignal(parsed)
+        loginSignal = { kind: signal.kind, reason: signal.reason }
+        cardCount = viewJobs(parsed).length
+      }
+    }
+  }
+
+  const report = buildCheckReport({ status, vbcliError, loginSignal, cardCount })
+  emit(buildEnvelope({
+    ok: report.ok,
+    command: 'crawl:boss:check',
+    driver: 'vagent-bridge',
+    data: {
+      keyword: args.keyword || '前端工程师',
+      city: args.city,
+      checks: report.items,
+      ...(cardCount !== undefined ? { cardCount } : {})
+    },
+    error: report.ok ? null : { code: 'CHECK_FAILED', message: '环境自检未全部通过，请按 checks 逐项处理' },
+    hints: report.ok
+      ? { next_actions: ['可运行 npm run crawl:boss:vbcli -- --keyword "前端工程师" --confirm true 开始采集'], operator_actions: ['请遵守 BOSS 直聘服务协议'] }
+      : { next_actions: ['逐项修复 checks 中标为 false 的项目'], operator_actions: ['请确认真实 Chrome 已登录 BOSS 直聘且 vagent-bridge 扩展已连接，不要绕过平台风控'] }
+  }))
+  if (!report.ok) process.exitCode = 1
+}
+
 async function main() {
   let args: BossCliArgs
   try {
@@ -180,6 +246,10 @@ async function main() {
   }
   if (args.help) {
     process.stdout.write(`${HELP_TEXT}\n`)
+    return
+  }
+  if (args.check) {
+    runCheck(args)
     return
   }
   if (!args.keyword) throw new CliError('MISSING_KEYWORD', '请提供 --keyword')
@@ -206,6 +276,27 @@ async function main() {
   if (quota <= 0) throw new CliError('DAILY_QUOTA_REACHED', '今日采集配额已用完')
   const effectiveLimit = resolveEffectiveBossLimit(args.limit, quota)
   saveState(stateFile, state)
+
+  let baseline: DiffBaseline
+  try {
+    baseline = args.diffBase
+      ? readDiffBaselineFromFile(args.diffBase)
+      : findDiffBaseline({
+          stateDir: args.stateDir,
+          keyword: args.keyword,
+          city: args.city,
+          company,
+          filters: filters as Record<string, unknown>
+        })
+  } catch (error) {
+    if (error instanceof Error && error.message.startsWith('DIFF_BASE_NOT_FOUND:')) {
+      throw new CliError('DIFF_BASE_NOT_FOUND', `对比基准文件不存在：${args.diffBase}`)
+    }
+    throw error
+  }
+  if (args.diffBase && baseline.keys.size === 0) {
+    throw new CliError('DIFF_BASE_EMPTY', `对比基准文件中没有岗位链接：${args.diffBase}`)
+  }
 
   const collected: BossBatchItem[] = []
   const collectedKeys: string[] = []
@@ -347,6 +438,9 @@ async function main() {
     return
   }
 
+  const { jobs: markedJobs, summary: diffSummary } = markNewJobs(collected, baseline)
+  log(`跨轮对比：基准 ${diffSummary.baselineSource ?? '无'}，新增 ${diffSummary.newCount}/${collected.length}`)
+
   log(`提交 ${collected.length} 条到本机导入接口（每批最多 30 条）`)
   if (!cookie) cookie = await login(args.api, args.email, args.invite)
   const allResults: NonNullable<BossBatchResponse['results']> = []
@@ -373,6 +467,24 @@ async function main() {
     duplicate: allResults.filter((item) => item.status === 'duplicate').length,
     failed: allResults.filter((item) => item.status === 'error').length
   }
+  const resultsWithDiff = allResults.map((result, index) => ({
+    ...result,
+    isNew: markedJobs[index]?.isNew ?? false
+  }))
+  const snapshotPath = saveDiffSnapshot({
+    stateDir: args.stateDir,
+    keyword: args.keyword,
+    city: args.city,
+    company,
+    filters: filters as Record<string, unknown>,
+    snapshot: buildDiffSnapshot({
+      keyword: args.keyword,
+      city: args.city,
+      company,
+      filters: filters as Record<string, unknown>,
+      jobs: markedJobs.map((job) => ({ sourceUrl: job.sourceUrl, isNew: job.isNew }))
+    })
+  })
   emit(buildEnvelope({
     ok: true,
     command: 'crawl:boss',
@@ -385,9 +497,10 @@ async function main() {
       imported: counts.imported,
       duplicate: counts.duplicate,
       failed: counts.failed,
-      results: allResults,
+      results: resultsWithDiff,
       warnings: allWarnings,
       summary: summarizeBossRun(counts, skippedExisting, filteredOut),
+      diff: { ...diffSummary, snapshot_file: snapshotPath },
       filters,
       company
     },
