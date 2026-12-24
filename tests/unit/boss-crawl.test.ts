@@ -19,7 +19,12 @@ type FakeElement = {
 
 function fakeElement(
   text: string,
-  options: { hidden?: boolean; display?: string; visibility?: string } = {}
+  options: {
+    hidden?: boolean
+    display?: string
+    visibility?: string
+    querySelector?: (selector: string) => FakeElement | null
+  } = {}
 ): FakeElement {
   return {
     textContent: text,
@@ -27,7 +32,7 @@ function fakeElement(
     hidden: options.hidden,
     style: { display: options.display, visibility: options.visibility },
     getAttribute: () => null,
-    querySelector: () => null
+    querySelector: options.querySelector ?? (() => null)
   }
 }
 
@@ -253,11 +258,58 @@ describe('BOSS 采集器', () => {
       const page = { evaluate: async (fn: (arg?: unknown) => unknown, arg?: unknown) => fn(arg) }
       const detail = await extractJobDetail(page as never)
       expect(detail.description).toContain('负责前端架构与组件建设')
+      expect(detail.description).not.toContain('职位描述')
       expect(detail.description).not.toContain('任职要求')
       expect(detail.description).not.toContain('竞争力分析')
       expect(detail.description).not.toContain('候选人竞争力一般')
       expect(detail.description).not.toContain('BOSS安全提示')
       expect(detail.description).not.toContain('请勿向招聘方支付费用')
+    } finally {
+      ;(globalThis as { document?: unknown }).document = originalDocument
+    }
+  })
+
+  it('JD 正文内联出现安全提示不截断，真实页脚行仍被剔除', async () => {
+    const mainSection = fakeElement(
+      '职位描述\n负责前端架构，工作期间请注意安全提示并按时交付。\n后续要求仍需保留。\n竞争力分析\n候选人竞争力一般\nBOSS 安全提示\n请勿向招聘方支付费用'
+    )
+    const doc = fakeDocument({
+      '.job-title': [fakeElement('前端工程师')],
+      '.company-name': [fakeElement('星环科技')],
+      '.job-sec': [mainSection]
+    })
+    const originalDocument = (globalThis as { document?: unknown }).document
+    ;(globalThis as { document?: unknown }).document = doc
+    try {
+      const page = { evaluate: async (fn: (arg?: unknown) => unknown, arg?: unknown) => fn(arg) }
+      const detail = await extractJobDetail(page as never)
+      expect(detail.description).toMatch(/^负责前端架构/)
+      expect(detail.description).toContain('工作期间请注意安全提示并按时交付。')
+      expect(detail.description).toContain('后续要求仍需保留。')
+      expect(detail.description).not.toContain('竞争力分析')
+      expect(detail.description).not.toContain('候选人竞争力一般')
+      expect(detail.description).not.toContain('BOSS 安全提示')
+      expect(detail.description).not.toContain('请勿向招聘方支付费用')
+    } finally {
+      ;(globalThis as { document?: unknown }).document = originalDocument
+    }
+  })
+
+  it('跳过包含子 span 的包装标签节点，避免拼接重复标签', async () => {
+    const wrapper = fakeElement('ReactTypeScript', {
+      querySelector: (selector) => selector === 'span' ? fakeElement('React') : null
+    })
+    const doc = fakeDocument({
+      '.job-keyword-list span': [fakeElement('React'), fakeElement('TypeScript')],
+      '.job-keyword-list li': [wrapper]
+    })
+    const originalDocument = (globalThis as { document?: unknown }).document
+    ;(globalThis as { document?: unknown }).document = doc
+    try {
+      const page = { evaluate: async (fn: (arg?: unknown) => unknown, arg?: unknown) => fn(arg) }
+      const detail = await extractJobDetail(page as never)
+      expect(detail.skills).toEqual(['React', 'TypeScript'])
+      expect(detail.skills).not.toContain('ReactTypeScript')
     } finally {
       ;(globalThis as { document?: unknown }).document = originalDocument
     }

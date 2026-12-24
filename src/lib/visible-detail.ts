@@ -9,7 +9,6 @@ export type VisibleDetailFields = {
 // 该函数也会被 Playwright 通过 page.evaluate(fn) 序列化到页面上下文执行，
 // 因此必须自包含：只能使用浏览器 DOM 全局与参数，不能引用模块级变量或函数。
 export function extractVisibleDetailData(doc: Document = document): VisibleDetailFields {
-  const FOOTER_MARKERS = ['竞争力分析', 'BOSS安全提示', 'BOSS 安全提示', '求职安全提示', '安全提示']
   const NOISE_LABELS = new Set([
     '竞争力分析',
     'BOSS安全提示',
@@ -131,13 +130,23 @@ export function extractVisibleDetailData(doc: Document = document): VisibleDetai
   }
 
   const truncateAtFooter = (value: string): string => {
-    let cut = value.length
-    for (const marker of FOOTER_MARKERS) {
-      const index = value.indexOf(marker)
-      if (index >= 0 && index < cut) cut = index
-    }
-    return value.slice(0, cut).trim()
+    const lines = value.replace(/\r\n/g, '\n').split('\n')
+    const footerPattern = /^\s*(?:竞争力分析|BOSS\s*安全提示|求职安全提示|安全提示)(?:\s|$|[：:])/i
+    const index = lines.findIndex((line) => footerPattern.test(line))
+    const kept = index >= 0 ? lines.slice(0, index) : lines
+    return kept.join('\n').trim()
   }
+
+  const stripLeadingHeading = (value: string): string => {
+    const lines = value.replace(/\r\n/g, '\n').split('\n')
+    while (lines.length > 0 && /^职位描述\s*[：:]?$/.test(lines[0].trim())) {
+      lines.shift()
+    }
+    return lines.join('\n').trim()
+  }
+
+  const cleanDescription = (value: string): string =>
+    stripLeadingHeading(truncateAtFooter(value))
 
   const sections = uniqueElements([
     ...queryAll('.job-detail-section'),
@@ -147,19 +156,19 @@ export function extractVisibleDetailData(doc: Document = document): VisibleDetai
   let description = ''
   const mainSections = sections
     .filter((section) => textOf(section).includes('职位描述'))
-    .map((section) => truncateAtFooter(textOf(section)))
+    .map((section) => cleanDescription(textOf(section)))
     .filter(Boolean)
     .sort((a, b) => b.length - a.length)
   if (mainSections.length > 0) description = mainSections[0]
   if (!description) {
-    description = truncateAtFooter(
+    description = cleanDescription(
       pickVisible(['.job-detail', '.job-description', '[class*="job-detail"]', '[class*="job-description"]', 'article'])
     )
   }
   if (!description && doc.body) {
     const body = doc.body as HTMLElement
     const bodyText = typeof body.innerText === 'string' ? body.innerText : (doc.body.textContent ?? '')
-    description = truncateAtFooter(bodyText.trim().slice(0, 8000))
+    description = cleanDescription(bodyText.trim().slice(0, 8000))
   }
 
   const cleanTag = (value: string): string => {
