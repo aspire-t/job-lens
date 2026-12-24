@@ -163,3 +163,77 @@ export function summarizeBossRun(
     filtered_out: filteredOut
   }
 }
+
+export type BossCliFilters = Partial<Record<BossFilterKey, string>>
+
+export type BossCliArgs = {
+  keyword: string
+  city: string
+  pages: number
+  limit: number
+  throttle: number
+  dailyLimit: number
+  confirm: string
+  api: string
+  email: string
+  invite: string
+  stateDir: string
+  resume: boolean
+  vbcli: string
+  company?: string
+  filters: BossCliFilters
+  help: boolean
+}
+
+export function parseBossCliArgs(
+  argv: string[],
+  env: Record<string, string | undefined> = process.env
+): BossCliArgs {
+  const params = new Map<string, string>()
+  for (let index = 0; index < argv.length; index += 1) {
+    const item = argv[index]
+    if (!item.startsWith('--')) continue
+    const equal = item.indexOf('=')
+    if (equal > 0) {
+      params.set(item.slice(2, equal), item.slice(equal + 1))
+      continue
+    }
+    const key = item.slice(2)
+    const next = argv[index + 1]
+    if (next && !next.startsWith('--')) {
+      params.set(key, next)
+      index += 1
+    } else {
+      params.set(key, 'true')
+    }
+  }
+  const clamp = (value: string | undefined, fallback: number, min: number, max: number) => {
+    const parsed = Number(value ?? fallback)
+    return Number.isFinite(parsed) ? Math.min(max, Math.max(min, Math.round(parsed))) : fallback
+  }
+  const filters: BossCliFilters = {}
+  for (const key of BOSS_FILTER_KEYS) {
+    const raw = params.get(key)
+    if (raw === undefined) continue
+    const code = resolveBossFilter(key, raw)
+    if (code) filters[key] = raw.trim()
+  }
+  return {
+    keyword: params.get('keyword') ?? '',
+    city: params.get('city') ?? '全国',
+    pages: clamp(params.get('pages'), 8, 1, 20),
+    limit: clamp(params.get('limit'), 60, 1, 200),
+    throttle: clamp(params.get('throttle'), 3000, 1000, 30000),
+    dailyLimit: clamp(params.get('daily-limit'), 30, 1, 200),
+    confirm: params.get('confirm') ?? '',
+    api: params.get('api') ?? 'http://127.0.0.1:3000',
+    email: params.get('email') ?? 'demo@joblens.local',
+    invite: params.get('invite') ?? env.INVITE_CODE ?? 'JOBLENS-INVITE-2026',
+    stateDir: params.get('state-dir') ?? './.boss-crawl',
+    resume: params.get('resume') === 'true',
+    vbcli: params.get('vbcli') ?? 'vbcli',
+    company: params.get('company'),
+    filters,
+    help: params.get('help') === 'true'
+  }
+}

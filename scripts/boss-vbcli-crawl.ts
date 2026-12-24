@@ -10,8 +10,18 @@ import {
   type CrawlStopReason,
   type VbcliRawJob
 } from './lib/boss-crawl/bridge'
+import { resolveBossCityCode } from './lib/boss-crawl/cities'
 import { buildEnvelope } from './lib/boss-crawl/envelope'
 import { jitteredDelay } from './lib/boss-crawl/pacing'
+import {
+  buildBossSearchUrl,
+  matchesCompanyFilter,
+  parseBossCliArgs,
+  parseCompanyFilter,
+  summarizeBossRun,
+  type BossCliArgs,
+  type BossCliFilters
+} from './lib/boss-crawl/query'
 import {
   isProcessed,
   markProcessed,
@@ -28,86 +38,38 @@ class CliError extends Error {
   }
 }
 
-type Args = {
-  keyword: string
-  city: string
-  pages: number
-  limit: number
-  throttle: number
-  dailyLimit: number
-  confirm: string
-  api: string
-  email: string
-  invite: string
-  stateDir: string
-  resume: boolean
-  vbcli: string
+type OptionalDetailFields = {
+  skills?: string[]
+  benefits?: string[]
+  recruiterName?: string | null
+  recruiterTitle?: string | null
 }
 
-const CITY_CODES: Record<string, string> = {
-  全国: '100000000',
-  北京: '101010100',
-  上海: '101020100',
-  广州: '101280100',
-  深圳: '101280600',
-  杭州: '101210100',
-  成都: '101270100',
-  武汉: '101200100',
-  南京: '101190100',
-  苏州: '101190400',
-  重庆: '101040100',
-  西安: '101110100',
-  天津: '101030100',
-  长沙: '101250100',
-  郑州: '101180100',
-  青岛: '101120200',
-  合肥: '101220100',
-  厦门: '101230200',
-  宁波: '101210400',
-  东莞: '101280800',
-  佛山: '101280500'
-}
+type CollectedBossItem = BossBatchItem & OptionalDetailFields
 
-function parseArgs(): Args {
-  const params = new Map<string, string>()
-  const argv = process.argv.slice(2)
-  for (let index = 0; index < argv.length; index += 1) {
-    const item = argv[index]
-    if (!item.startsWith('--')) continue
-    const equal = item.indexOf('=')
-    if (equal > 0) {
-      params.set(item.slice(2, equal), item.slice(equal + 1))
-      continue
-    }
-    const key = item.slice(2)
-    const next = argv[index + 1]
-    if (next && !next.startsWith('--')) {
-      params.set(key, next)
-      index += 1
-    } else {
-      params.set(key, 'true')
-    }
-  }
-  const clamp = (value: string | undefined, fallback: number, min: number, max: number) => {
-    const parsed = Number(value ?? fallback)
-    return Number.isFinite(parsed) ? Math.min(max, Math.max(min, Math.round(parsed))) : fallback
-  }
-  return {
-    keyword: params.get('keyword') ?? '',
-    city: params.get('city') ?? '全国',
-    pages: clamp(params.get('pages'), 8, 1, 20),
-    limit: clamp(params.get('limit'), 60, 1, 200),
-    throttle: clamp(params.get('throttle'), 3000, 1000, 30000),
-    dailyLimit: clamp(params.get('daily-limit'), 30, 1, 200),
-    confirm: params.get('confirm') ?? '',
-    api: params.get('api') ?? 'http://127.0.0.1:3000',
-    email: params.get('email') ?? 'demo@joblens.local',
-    invite: params.get('invite') ?? process.env.INVITE_CODE ?? 'JOBLENS-INVITE-2026',
-    stateDir: params.get('state-dir') ?? './.boss-crawl',
-    resume: params.get('resume') === 'true',
-    vbcli: params.get('vbcli') ?? 'vbcli'
-  }
-}
+const HELP_TEXT = `用法：npm run crawl:boss:vbcli -- --keyword "前端工程师" --city "上海" --confirm true [选项]
+
+选项：
+  --keyword <关键词>          搜索关键词（必填）
+  --city <城市|9位代码>       城市中文名或 BOSS 城市代码，默认 全国
+  --company <公司名...>       本地公司过滤，支持逗号/全角逗号/顿号分隔部分匹配，不写入配额
+  --scale <标签|代码>         公司规模筛选（页面 URL query）
+  --stage <标签|代码>         融资阶段筛选（页面 URL query）
+  --salary <标签|代码>        薪资筛选（页面 URL query）
+  --experience <标签|代码>    经验筛选（页面 URL query）
+  --degree <标签|代码>        学历筛选（页面 URL query）
+  --industry <标签|代码>      行业筛选（页面 URL query）
+  --pages <1-20>              滚动轮次，默认 8
+  --limit <1-200>             单次采集上限，默认 60
+  --throttle <1000-30000>     节流毫秒，默认 3000（带抖动且不低于 1s）
+  --daily-limit <1-200>       每日配额，默认 30
+  --state-dir <目录>          断点目录，默认 ./.boss-crawl
+  --resume true               断点续跑
+  --api <地址> --email <邮箱> --invite <邀请码> --vbcli <命令>
+  --confirm true              必填，确认由你主动触发采集
+  --help                      显示本帮助
+
+筛选仅通过 https://www.zhipin.com/web/geek/jobs 页面 URL query 传递，不调用隐藏 API；遇到安全验证会立即停止并保留冷却。`
 
 function emit(payload: unknown) {
   process.stdout.write(`${JSON.stringify(payload)}\n`)
@@ -188,12 +150,13 @@ async function callExec(bin: string, code: string, rebindUrl?: string): Promise<
   return JSON.parse(raw) as Record<string, unknown>
 }
 
-function searchUrl(keyword: string, cityCode: string, page: number) {
-  const url = new URL('https://www.zhipin.com/web/geek/jobs')
-  url.searchParams.set('query', keyword)
-  if (cityCode) url.searchParams.set('city', cityCode)
-  if (page > 1) url.searchParams.set('page', String(page))
-  return url.toString()
+function searchUrl(
+  keyword: string,
+  cityCode: string,
+  page: number,
+  filters: BossCliFilters
+) {
+  return buildBossSearchUrl({ keyword, cityCode, page, filters })
 }
 
 function throttle(ms: number) {
@@ -205,11 +168,26 @@ function waitJittered(ms: number) {
 }
 
 async function main() {
-  const args = parseArgs()
+  let args: BossCliArgs
+  try {
+    args = parseBossCliArgs(process.argv.slice(2))
+  } catch (error) {
+    if (error instanceof Error && error.message.startsWith('INVALID_FILTER:')) {
+      throw new CliError('INVALID_FILTER', error.message)
+    }
+    throw error
+  }
+  if (args.help) {
+    process.stdout.write(`${HELP_TEXT}\n`)
+    return
+  }
   if (!args.keyword) throw new CliError('MISSING_KEYWORD', '请提供 --keyword')
   if (args.confirm !== 'true') throw new CliError('CONFIRM_REQUIRED', '请追加 --confirm true 确认由你主动触发采集')
 
-  const cityCode = CITY_CODES[args.city] ?? (/^\d{9}$/.test(args.city) ? args.city : '')
+  const cityCode = resolveBossCityCode(args.city)
+  const company = args.company ?? ''
+  const companyFilters = parseCompanyFilter(company)
+  const filters = args.filters
   const stateFile = statePath(args.stateDir, args.keyword, args.city)
   const { state, cooldownMs } = resolveCrawlState({
     stateFile,
@@ -227,14 +205,16 @@ async function main() {
   const effectiveLimit = Math.min(args.limit, quota)
   saveState(stateFile, state)
 
-  const collected: BossBatchItem[] = []
+  const collected: CollectedBossItem[] = []
   const collectedKeys: string[] = []
   let cookie = ''
+  let filteredOut = 0
+  let skippedExisting = 0
 
-  log(`会话启动：关键词=${args.keyword} 城市=${args.city} 滚动轮次=${args.pages} 上限=${effectiveLimit}`)
-  ensureSession(args.vbcli, searchUrl(args.keyword, cityCode, 1))
+  const searchPage = searchUrl(args.keyword, cityCode, 1, filters)
+  log(`会话启动：关键词=${args.keyword} 城市=${args.city} 滚动轮次=${args.pages} 上限=${effectiveLimit} 筛选=${JSON.stringify(filters)} 公司过滤=${company || '无'}`)
+  ensureSession(args.vbcli, searchPage)
 
-  const searchPage = searchUrl(args.keyword, cityCode, 1)
   let stopReason: CrawlStopReason | null = null
   let prevCardCount = -1
   let stagnantRounds = 0
@@ -270,8 +250,16 @@ async function main() {
     }
     for (const job of pageJobs) {
       if (collected.length >= effectiveLimit) break
-      if (isProcessed(state, job.sourceUrl) || collectedKeys.includes(job.sourceUrl)) continue
+      if (!matchesCompanyFilter(job.company ?? '', companyFilters)) {
+        filteredOut += 1
+        continue
+      }
+      if (isProcessed(state, job.sourceUrl) || collectedKeys.includes(job.sourceUrl)) {
+        skippedExisting += 1
+        continue
+      }
       const freshness = parseFreshness(job.rawText ?? job.description)
+      const detail = job as VbcliRawJob & OptionalDetailFields
       collected.push({
         sourceUrl: job.sourceUrl,
         title: job.title,
@@ -282,6 +270,10 @@ async function main() {
         degree: job.degree,
         description: job.description,
         ...freshness,
+        ...(detail.skills !== undefined ? { skills: detail.skills } : {}),
+        ...(detail.benefits !== undefined ? { benefits: detail.benefits } : {}),
+        ...(detail.recruiterName !== undefined ? { recruiterName: detail.recruiterName } : {}),
+        ...(detail.recruiterTitle !== undefined ? { recruiterTitle: detail.recruiterTitle } : {}),
         confirmed: true
       })
       collectedKeys.push(job.sourceUrl)
@@ -307,7 +299,21 @@ async function main() {
       ok: !stopReason,
       command: 'crawl:boss',
       driver: 'vagent-bridge',
-      data: { keyword: args.keyword, city: args.city, collected: collected.length, state_file: stateFile },
+      data: {
+        keyword: args.keyword,
+        city: args.city,
+        requested: effectiveLimit,
+        collected: collected.length,
+        imported: 0,
+        duplicate: 0,
+        failed: 0,
+        results: [],
+        warnings: [],
+        summary: summarizeBossRun({ imported: 0, duplicate: 0, failed: 0 }, skippedExisting, filteredOut),
+        filters,
+        company,
+        state_file: stateFile
+      },
       error: stopReason
         ? {
             code: stopReason.code,
@@ -322,7 +328,10 @@ async function main() {
             next_actions: ['等待冷却结束后手动处理安全验证，再使用 --resume true 续跑'],
             operator_actions: ['不要尝试绕过平台风控，请在本机浏览器手动完成验证']
           }
-        : DEFAULT_HINTS
+        : DEFAULT_HINTS,
+      extra: {
+        pagination: { round: state.pageCursor, remaining_quota: remainingQuota(state, args.dailyLimit) }
+      }
     }))
     if (stopReason) process.exitCode = 1
     return
@@ -367,7 +376,10 @@ async function main() {
       duplicate: counts.duplicate,
       failed: counts.failed,
       results: allResults,
-      warnings: allWarnings
+      warnings: allWarnings,
+      summary: summarizeBossRun(counts, skippedExisting, filteredOut),
+      filters,
+      company
     },
     hints: DEFAULT_HINTS,
     extra: {

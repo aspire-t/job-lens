@@ -4,6 +4,7 @@ import {
   BOSS_FILTER_OPTIONS,
   buildBossSearchUrl,
   matchesCompanyFilter,
+  parseBossCliArgs,
   parseCompanyFilter,
   resolveBossFilter,
   summarizeBossRun
@@ -161,5 +162,99 @@ describe('BOSS 本轮摘要', () => {
       skipped_existing: 3,
       filtered_out: 4
     })
+  })
+})
+
+describe('BOSS vbcli CLI 参数解析', () => {
+  it('解析筛选、公司过滤与现有参数', () => {
+    const args = parseBossCliArgs([
+      '--keyword', '前端工程师',
+      '--city', '上海',
+      '--pages', '2',
+      '--limit', '30',
+      '--throttle', '2500',
+      '--daily-limit', '20',
+      '--company', '字节，阿里',
+      '--scale', '1000-9999人',
+      '--stage', 'B轮',
+      '--salary', '20-50K',
+      '--experience', '3-5年',
+      '--degree', '本科',
+      '--industry', '互联网',
+      '--state-dir', '/tmp/joblens-test',
+      '--resume', 'true',
+      '--vbcli', '/bin/vbcli',
+      '--confirm', 'true'
+    ], {})
+    expect(args).toMatchObject({
+      keyword: '前端工程师',
+      city: '上海',
+      pages: 2,
+      limit: 30,
+      throttle: 2500,
+      dailyLimit: 20,
+      company: '字节，阿里',
+      filters: {
+        scale: '1000-9999人',
+        stage: 'B轮',
+        salary: '20-50K',
+        experience: '3-5年',
+        degree: '本科',
+        industry: '互联网'
+      },
+      stateDir: '/tmp/joblens-test',
+      resume: true,
+      vbcli: '/bin/vbcli',
+      confirm: 'true',
+      help: false
+    })
+  })
+
+  it('未提供筛选时 filters 为空并保留默认值', () => {
+    const args = parseBossCliArgs(['--keyword', '前端', '--confirm', 'true'], { INVITE_CODE: 'INV' })
+    expect(args.filters).toEqual({})
+    expect(args.company).toBeUndefined()
+    expect(args.city).toBe('全国')
+    expect(args.invite).toBe('INV')
+    expect(resolveBossCityCode(args.city)).toBe('100010000')
+  })
+
+  it('解析 --help 标记', () => {
+    expect(parseBossCliArgs(['--help'], {}).help).toBe(true)
+  })
+
+  it('非法筛选在解析时抛出 INVALID_FILTER', () => {
+    expect(() => parseBossCliArgs([
+      '--keyword', '前端',
+      '--confirm', 'true',
+      '--scale', '非法规模'
+    ], {})).toThrow('INVALID_FILTER:scale:非法规模')
+    expect(() => parseBossCliArgs([
+      '--keyword', '前端',
+      '--confirm', 'true',
+      '--salary', '999'
+    ], {})).toThrow('INVALID_FILTER:salary:999')
+  })
+
+  it('由解析结果构建的搜索 URL 只包含已提供筛选', () => {
+    const args = parseBossCliArgs([
+      '--keyword', '前端',
+      '--city', '苏州',
+      '--salary', '20-50K',
+      '--confirm', 'true'
+    ], {})
+    const url = new URL(buildBossSearchUrl({
+      keyword: args.keyword,
+      cityCode: resolveBossCityCode(args.city),
+      page: 1,
+      filters: args.filters
+    }))
+    expect(url.origin).toBe('https://www.zhipin.com')
+    expect(url.pathname).toBe('/web/geek/jobs')
+    expect(url.searchParams.get('city')).toBe('101190400')
+    expect(url.searchParams.get('salary')).toBe('406')
+    for (const key of ['scale', 'stage', 'experience', 'degree', 'industry']) {
+      expect(url.searchParams.has(key)).toBe(false)
+    }
   })
 })

@@ -13,9 +13,10 @@ import {
   statePath,
   createState
 } from '../../scripts/lib/boss-crawl/state'
-import { mkdtempSync, rmSync } from 'fs'
+import { execFileSync } from 'child_process'
+import { mkdtempSync, readdirSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
-import { join } from 'path'
+import { join, resolve } from 'path'
 
 function fakeNavigationPage(input: {
   url?: string
@@ -223,5 +224,42 @@ describe('BOSS 采集运行时风险与冷却', () => {
     })
     expect(wall.kind).toBe('login')
     expect(classifyPageState({ text: '请输入验证码' }).kind).toBe('risk')
+  })
+
+  it('vbcli CLI 遇到非法筛选时在打开浏览器和写入状态前返回失败信封', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'joblens-vbcli-invalid-'))
+    try {
+      const cli = resolve(process.cwd(), 'scripts/boss-vbcli-crawl.ts')
+      const tsx = resolve(process.cwd(), 'node_modules/.bin/tsx')
+      let stdout = ''
+      let exitCode = 0
+      try {
+        stdout = execFileSync(tsx, [
+          cli,
+          '--keyword', '前端工程师',
+          '--city', '上海',
+          '--scale', '非法规模',
+          '--confirm', 'true',
+          '--state-dir', dir,
+          '--vbcli', join(dir, 'missing-vbcli')
+        ], { encoding: 'utf8', timeout: 30000 })
+      } catch (error) {
+        const failure = error as { status?: number; stdout?: string }
+        exitCode = failure.status ?? 1
+        stdout = failure.stdout ?? ''
+      }
+      expect(exitCode).toBe(1)
+      const envelope = JSON.parse(stdout.trim()) as {
+        ok: boolean
+        data: Record<string, unknown>
+        error: { code: string; message: string } | null
+      }
+      expect(envelope.ok).toBe(false)
+      expect(envelope.error?.code).toBe('INVALID_FILTER')
+      expect(envelope.error?.message).toContain('INVALID_FILTER:scale:非法规模')
+      expect(readdirSync(dir)).toEqual([])
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })
