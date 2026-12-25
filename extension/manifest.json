@@ -22,7 +22,7 @@
   "host_permissions": [
     "https://www.zhipin.com/*",
     "https://m.zhipin.com/*",
-    "http://127.0.0.1:3000/*",
-    "http://localhost:3000/*"
+    "http://127.0.0.1:8789/*",
+    "http://localhost:8789/*"
   ]
 }

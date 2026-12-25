@@ -73,7 +73,7 @@ describe('已禁用的 Playwright BOSS 入口', () => {
     }
   })
 
-  it('crawl:boss 立即返回结构化 AUTOMATION_DISABLED 信封并指向 vbcli 合规路径', () => {
+  it('crawl:boss 立即返回结构化 AUTOMATION_DISABLED 信封并指向 CDP 合规路径', () => {
     const root = mkdtempSync(join(tmpdir(), 'joblens-crawl-disabled-'))
     try {
       const profile = join(root, 'profile')
@@ -97,7 +97,7 @@ describe('已禁用的 Playwright BOSS 入口', () => {
       expect(envelope.schema_version).toBe('1.0')
       expect(envelope.command).toBe('crawl:boss')
       expect(envelope.error?.code).toBe('AUTOMATION_DISABLED')
-      expect(envelope.error?.message).toContain('npm run crawl:boss:vbcli')
+      expect(envelope.error?.message).toContain('npm run crawl:boss:cdp')
       expect(existsSync(profile)).toBe(false)
       expect(existsSync(stateDir)).toBe(false)
     } finally {
@@ -120,18 +120,18 @@ describe('已禁用的 Playwright BOSS 入口', () => {
       }
       expect(envelope.ok).toBe(false)
       expect(envelope.error?.code).toBe('AUTOMATION_DISABLED')
-      expect(envelope.error?.message).toContain('npm run crawl:boss:vbcli')
+      expect(envelope.error?.message).toContain('npm run crawl:boss:cdp')
       expect(existsSync(profile)).toBe(false)
     } finally {
       rmSync(root, { recursive: true, force: true })
     }
   })
 
-  it('crawl:boss --help 正常输出帮助并指向 vbcli 合规路径', () => {
+  it('crawl:boss --help 正常输出帮助并指向 CDP 合规路径', () => {
     const { exitCode, stdout } = runScript('scripts/boss-crawl.ts', ['--help'])
     expect(exitCode).toBe(0)
     expect(stdout).toContain('用法：')
-    expect(stdout).toContain('npm run crawl:boss:vbcli')
+    expect(stdout).toContain('npm run crawl:boss:cdp')
     expect(stdout).toContain('AUTOMATION_DISABLED')
   })
 })

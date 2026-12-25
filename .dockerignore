@@ -8,4 +8,7 @@ data
 coverage
 playwright-report
 test-results
+.boss-crawl
+.crawl-state
+.boss-*-profile*
 .DS_Store

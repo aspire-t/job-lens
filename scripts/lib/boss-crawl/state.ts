@@ -151,6 +151,8 @@ export function chargeDailyUsage(state: CrawlState, count: number, now: Date = n
 }
 
 export function remainingQuota(state: CrawlState, dailyLimit: number) {
+  if (!Number.isFinite(dailyLimit) && dailyLimit !== Number.POSITIVE_INFINITY) return 0
+  if (dailyLimit <= 0) return Number.POSITIVE_INFINITY
   return Math.max(0, dailyLimit - state.daily.count)
 }
 

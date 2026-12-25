@@ -8,7 +8,7 @@
 - 手动粘贴 JD / 上传文本导入
 - 本机辅助导入入口，需用户主动确认当前页面内容
 - BOSS 直聘详情导入：在真实 Chrome 已打开的职位详情页通过浏览器扩展读取当前可见 DOM，服务端不抓取招聘平台（原 `npm run import:boss` 自动打开页面的 Playwright 入口已禁用）
-- BOSS 直聘本机批量采集：`npm run crawl:boss:vbcli` 按关键词与城市限额串行采集真实 Chrome 当前可见搜索结果，带每日 30 条配额、断点续跑与风险停止（原 `npm run crawl:boss` Playwright 入口已禁用）
+- BOSS 直聘本机批量采集：`npm run crawl:boss:cdp` 通过 CDP 连接已登录的本机 Chrome，按关键词与城市限额串行采集，默认主动调用列表/详情接口、自动打开详情页提取完整 JD、动态解码 PUA 字体薪资，并保留可见 DOM/被动 joblist 响应兜底；只保留一周内发布且招聘者 3 日内活跃的岗位，跨关键词/轮次全局去重；`npm run crawl:boss:cdp:chrome` 可一键启动独立调试 Chrome，支持本机定时刷新（默认每 2 小时、每轮 200 条、不限每日数量，可选每日配额）、断点续跑、待导入数据恢复与风控停止
 - 岗位归一化、去重、缓存期限与来源标注
 - 关键词、城市、薪资、经验、学历、来源筛选
 - 规则匹配优先，可选 LLM 解释匹配理由
@@ -35,7 +35,29 @@ mkdir -p data
 docker compose up -d --build
 ```
 
-服务启动后访问 `http://localhost:3000`。生产环境请在 `.env` 中修改 `SESSION_SECRET`、`INVITE_CODE`、`CRON_SECRET`。
+服务启动后访问 `http://localhost:8789`。生产环境请在 `.env` 中修改 `SESSION_SECRET`、`INVITE_CODE`、`CRON_SECRET`。
+
+### 在 Docker 中运行 BOSS 定时采集
+
+BOSS 采集器也可以作为独立容器运行，但仍使用宿主机已登录的调试 Chrome（不在容器内启动浏览器或保存登录态）。容器使用 `host` 网络，因此能访问本机 `127.0.0.1:9222` 的 Chrome CDP 和 `127.0.0.1:8789` 的 Web 服务：
+
+```bash
+# 1. 先在宿主机启动调试 Chrome 并完成 BOSS 登录
+npm run crawl:boss:cdp:chrome
+npm run crawl:boss:cdp -- --check
+
+# 2. 构建并启动定时采集容器（默认只采集上海，可在 .env 修改 BOSS_CITY）
+docker compose --profile crawler up -d --build crawler
+docker compose logs -f crawler
+```
+
+采集状态与全局去重账本挂载到 `./.boss-crawl`，容器重建后不会丢失。停止采集容器：
+
+```bash
+docker compose --profile crawler stop crawler
+```
+
+如果 Chrome 未启动、未登录或触发风控，采集器会按原有规则停止本轮并等待下一次计划，不会绕过验证。
 
 ## 测试
 
@@ -47,7 +69,7 @@ npm run test:e2e
 ## 数据与合规边界
 
 - 服务端不批量抓取 BOSS 直聘，不保存 Cookie / Token。
-- 本机辅助导入只处理用户主动展示的当前页面内容；本机批量采集只读取当前可见搜索结果，不自动打开详情页，单批 30 条、每日配额 30 条（跨查询全局共享）、串行、断点续跑。
+- 本机辅助导入只处理用户主动展示的当前页面内容；本机批量采集默认主动调用列表/详情接口、自动打开详情页并解码字体薪资，保留被动 joblist 响应与可见 DOM 兜底，可用 `--active-api false` / `--auto-detail false` / `--decode-font false` 关闭，单批 30 条、单次上限 300 条、每日配额默认 300 条可设为 0 不限（跨查询全局共享）、串行、全局去重、断点续跑。
 - 不绕过验证码、不换 IP、不养号、不批量打招呼。
 - 数据只进入用户个人空间，不形成公共职位池，不公开售卖。
 - 默认缓存 30 天，用户可删除个人数据。

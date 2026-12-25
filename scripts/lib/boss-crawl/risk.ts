@@ -14,6 +14,11 @@ export const RISK_TEXTS = [
   '滑块验证',
   '访问频繁',
   '操作过于频繁',
+  '操作太频繁',
+  '安全校验',
+  '请完成验证',
+  '完成验证',
+  '拖动滑块',
   '请稍后再试',
   '异常登录',
   '风险验证',
@@ -54,8 +59,9 @@ export function classifyPageState(input: {
 }): PageSignal {
   const { url = '', text, cardCount, status, code } = input
   if (url && RISK_URL_PATTERN.test(url)) return { kind: 'risk', reason: 'risk_url' }
+  if (status === 401) return { kind: 'login', reason: 'login_status' }
   if (status === 403 || status === 429) return { kind: 'risk', reason: 'risk_status' }
-  if (code !== undefined && code !== null && Number(code) === 37) return { kind: 'risk', reason: 'risk_code' }
+  if (code !== undefined && code !== null && [31, 37].includes(Number(code))) return { kind: 'risk', reason: 'risk_code' }
   if (hasRiskSignalText(text)) return { kind: 'risk', reason: 'risk_text' }
   if (LOGIN_URL_PATTERN.test(url)) return { kind: 'login', reason: 'login_url' }
   if (hasLoginWallText(text)) return { kind: 'login', reason: 'login_wall' }

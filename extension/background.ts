@@ -4,7 +4,7 @@ async function importBatch(payload: {
   invite: string
   jobs: unknown[]
 }) {
-  const api = String(payload.api || 'http://127.0.0.1:3000').replace(/\/$/, '')
+  const api = String(payload.api || 'http://127.0.0.1:8789').replace(/\/$/, '')
   const login = await fetch(`${api}/api/auth/login`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },

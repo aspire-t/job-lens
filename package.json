@@ -11,7 +11,9 @@
     "db:seed": "tsx prisma/seed.ts",
     "import:boss": "tsx scripts/boss-import.ts",
     "crawl:boss": "tsx scripts/boss-crawl.ts",
-    "crawl:boss:vbcli": "tsx scripts/boss-vbcli-crawl.ts",
+    "crawl:boss:cdp": "tsx scripts/boss-cdp-crawl.ts",
+    "crawl:boss:cdp:chrome": "tsx scripts/boss-cdp-chrome.ts",
+    "crawl:boss:cdp:schedule": "tsx scripts/boss-cdp-schedule.ts",
     "ext:build": "vite build --config extension/vite.config.ts",
     "ext:dev": "vite build --config extension/vite.config.ts --watch",
     "test": "vitest run",
@@ -29,7 +31,7 @@
     "zod": "3.24.1"
   },
   "devDependencies": {
-    "@playwright/test": "1.49.1",
+    "@playwright/test": "^1.55.0",
     "@types/node": "22.10.7",
     "@types/react": "18.3.18",
     "@types/react-dom": "18.3.5",

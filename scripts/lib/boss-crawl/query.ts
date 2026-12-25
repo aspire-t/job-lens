@@ -77,7 +77,7 @@ export const BOSS_FILTER_OPTIONS: Record<
   ]
 }
 
-const BOSS_FILTER_KEYS: readonly BossFilterKey[] = [
+export const BOSS_FILTER_KEYS: readonly BossFilterKey[] = [
   'scale',
   'stage',
   'salary',
@@ -203,6 +203,7 @@ export function selectBossCards<T extends BossCardCandidate>(input: {
   jobs: readonly T[]
   companyFilters: readonly string[]
   titleKeywords?: readonly string[]
+  jobFilter?: (job: T) => boolean
   isProcessed: (sourceUrl: string) => boolean
   collectedKeys: readonly string[]
   remaining?: number
@@ -227,6 +228,10 @@ export function selectBossCards<T extends BossCardCandidate>(input: {
       skippedExisting += 1
       continue
     }
+    if (input.jobFilter && !input.jobFilter(job)) {
+      filteredOut += 1
+      continue
+    }
     selected.push(job)
     seen.add(job.sourceUrl)
   }
@@ -239,7 +244,9 @@ export const MAX_BOSS_CRAWL_LIMIT = 300
 
 export function resolveEffectiveBossLimit(limit: number, quota: number): number {
   const normalizedLimit = Number.isFinite(limit) ? Math.max(0, Math.round(limit)) : 0
-  const normalizedQuota = Number.isFinite(quota) ? Math.max(0, Math.round(quota)) : 0
+  const normalizedQuota = quota === Number.POSITIVE_INFINITY
+    ? Number.POSITIVE_INFINITY
+    : Number.isFinite(quota) ? Math.max(0, Math.round(quota)) : 0
   return Math.min(MAX_BOSS_CRAWL_LIMIT, normalizedLimit, normalizedQuota)
 }
 
@@ -257,6 +264,10 @@ export type BossCliArgs = {
   stateDir: string
   resume: boolean
   vbcli: string
+  cdpUrl: string
+  activeApi: boolean
+  autoDetail: boolean
+  decodeFont: boolean
   company?: string
   titleKeywords: string[]
   filters: BossCliFilters
@@ -299,7 +310,14 @@ export function parseBossCliArgs(
     if (rounded > MAX_BOSS_CRAWL_LIMIT) {
       throw new Error(`LIMIT_EXCEEDED:${key}:${value}`)
     }
-    return Math.min(MAX_BOSS_CRAWL_LIMIT, Math.max(1, rounded))
+    const minimum = key === 'daily-limit' ? 0 : 1
+    return Math.min(MAX_BOSS_CRAWL_LIMIT, Math.max(minimum, rounded))
+  }
+  const boolFlag = (name: string, fallback: boolean) => {
+    if (params.has(`no-${name}`)) return false
+    const raw = params.get(name)
+    if (raw === undefined) return fallback
+    return raw !== 'false' && raw !== '0'
   }
   const filters: BossCliFilters = {}
   const help = params.get('help') === 'true'
@@ -320,12 +338,16 @@ export function parseBossCliArgs(
     throttle: clamp(params.get('throttle'), 3000, 1000, 30000),
     dailyLimit: boundedLimit('daily-limit', params.get('daily-limit'), MAX_BOSS_CRAWL_LIMIT),
     confirm: params.get('confirm') ?? '',
-    api: params.get('api') ?? 'http://127.0.0.1:3000',
+    api: params.get('api') ?? env.JOBLENS_URL ?? 'http://127.0.0.1:8789',
     email: params.get('email') ?? 'demo@joblens.local',
     invite: params.get('invite') ?? env.INVITE_CODE ?? 'JOBLENS-INVITE-2026',
     stateDir: params.get('state-dir') ?? './.boss-crawl',
     resume: params.get('resume') === 'true',
     vbcli: params.get('vbcli') ?? 'vbcli',
+    cdpUrl: params.get('cdp-url') ?? env.BOSS_CDP_URL ?? 'http://127.0.0.1:9222',
+    activeApi: boolFlag('active-api', true),
+    autoDetail: boolFlag('auto-detail', true),
+    decodeFont: boolFlag('decode-font', true),
     company: params.get('company'),
     titleKeywords: parseTitleKeywords(params.get('title-keywords')),
     filters,

@@ -51,10 +51,15 @@ async function inspectResponse(response: Response | null | undefined): Promise<P
   const contentType = headers['content-type'] ?? ''
   if (!contentType.includes('json')) return null
   try {
-    const body = await response.json() as { code?: number | string } | null
-    if (body && body.code !== undefined && Number(body.code) === 37) {
-      return { kind: 'risk', reason: 'risk_code' }
-    }
+    const body = await response.json() as { code?: number | string; message?: unknown } | null
+    const message = typeof body?.message === 'string' ? body.message : ''
+    const fromBody = classifyPageState({
+      url,
+      text: message,
+      status,
+      code: body?.code
+    })
+    if (fromBody.kind === 'risk') return fromBody
   } catch {
     // 响应体不可读时不阻断页面正常流程
   }

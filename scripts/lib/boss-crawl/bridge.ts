@@ -1,5 +1,14 @@
 import { LOGIN_FORM_TEXTS, RISK_TEXTS, classifyPageState, type PageSignal } from './risk'
 
+export const NO_MORE_TEXTS = [
+  '没有更多了',
+  '没有更多职位',
+  '没有更多',
+  '已加载全部',
+  '已经到底了',
+  '到底了'
+]
+
 export type VbcliRawJob = {
   sourceUrl: string
   url?: string
@@ -11,6 +20,7 @@ export type VbcliRawJob = {
   degree: string
   description: string
   rawText?: string
+  salaryRaw?: string
 }
 
 export type CrawlStopReason = {
@@ -327,6 +337,7 @@ export const EXTRACT_JS = `(() => {
     }
     const salary = /[\\uE000-\\uF8FF]/.test(salaryRaw) ? '面议' : (salaryRaw || '面议');
     jobs.push({
+      salaryRaw: salaryRaw || undefined,
       sourceUrl: cleanUrl,
       url: location.href,
       title,
@@ -342,6 +353,8 @@ export const EXTRACT_JS = `(() => {
   const fullText = visibleNodeText(document.body);
   const riskTexts = ${JSON.stringify(RISK_TEXTS)};
   const loginTexts = ${JSON.stringify(LOGIN_FORM_TEXTS)};
+  const noMoreTexts = ${JSON.stringify(NO_MORE_TEXTS)};
+  const hasMore = !noMoreTexts.some(t => fullText.includes(t));
   let kind = 'ok';
   let reason = null;
   if (riskTexts.some(t => fullText.includes(t))) {
@@ -375,6 +388,7 @@ export const EXTRACT_JS = `(() => {
     url: location.href,
     signal: { kind, reason },
     httpStatus,
+    hasMore,
     textExcerpt: fullText.slice(0, 500)
   });
 })()`
@@ -394,6 +408,12 @@ export const SCROLL_JS = `(() => {
 
 export function viewJobs(view: Record<string, unknown>) {
   return Array.isArray(view.jobs) ? view.jobs as VbcliRawJob[] : []
+}
+
+export function viewHasMore(view: Record<string, unknown>): boolean {
+  if (typeof view.hasMore === 'boolean') return view.hasMore
+  if (typeof view.noMore === 'boolean') return !view.noMore
+  return true
 }
 
 export function viewSignal(view: Record<string, unknown>): PageSignal {

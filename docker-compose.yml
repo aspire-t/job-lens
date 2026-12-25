@@ -1,8 +1,11 @@
 services:
   web:
-    build: .
+    build:
+      context: .
+      args:
+        NODE_IMAGE: ${NODE_IMAGE:-node:20-alpine}
     ports:
-      - "3000:3000"
+      - "${WEB_PORT:-8789}:3000"
     environment:
       DATABASE_URL: file:/app/data/joblens.db
       SESSION_SECRET: ${SESSION_SECRET:-joblens-local-session}
@@ -12,11 +15,41 @@ services:
       LLM_API_KEY: ${LLM_API_KEY:-}
       LLM_BASE_URL: ${LLM_BASE_URL:-}
       NOTIFY_WEBHOOK: ${NOTIFY_WEBHOOK:-}
+      NEXT_PUBLIC_BASE_URL: ${WEB_PUBLIC_URL:-http://localhost:8789}
     volumes:
       - ./data:/app/data
     healthcheck:
-      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/api/health"]
+      test: ["CMD-SHELL", "wget -qO- http://$${HOSTNAME}:3000/api/health"]
       interval: 30s
       timeout: 5s
       retries: 3
+    restart: unless-stopped
+
+  crawler:
+    profiles: ["crawler"]
+    build:
+      context: .
+      target: crawler
+      args:
+        NODE_IMAGE: ${NODE_IMAGE:-node:20-alpine}
+    network_mode: host
+    depends_on:
+      web:
+        condition: service_healthy
+    environment:
+      JOBLENS_URL: http://127.0.0.1:8789
+      INVITE_CODE: ${INVITE_CODE:-JOBLENS-INVITE-2026}
+      BOSS_CDP_URL: http://127.0.0.1:9222
+    volumes:
+      - ./.boss-crawl:/app/.boss-crawl
+    command:
+      - npm
+      - run
+      - crawl:boss:cdp:schedule
+      - --
+      - --city
+      - ${BOSS_CITY:-上海}
+      - --confirm
+      - "true"
+      - --now
     restart: unless-stopped
