@@ -1,4 +1,5 @@
 import { PreferenceForm } from '@/components/preferences/preference-form'
+import { GreetingProfileForm } from '@/components/greeting/greeting-profile-form'
 import { ResumeUpload } from '@/components/match/resume-upload'
 
 export default function PreferencesPage() {
@@ -13,6 +14,7 @@ export default function PreferencesPage() {
         <p className="muted-copy mt-2">告诉职览你关心什么，保存后会自动重新计算已导入岗位的匹配分。</p>
       </section>
       <PreferenceForm />
+      <GreetingProfileForm />
       <ResumeUpload />
     </div>
   )

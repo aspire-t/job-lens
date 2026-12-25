@@ -25,6 +25,17 @@ export const preferenceSchema = z.object({
   })
 })
 
+export const greetingProfileSchema = z.object({
+  targetRole: z.string().trim().max(80, '目标岗位最多 80 个字符'),
+  years: z.string().trim().max(30, '工作年限最多 30 个字符'),
+  highlights: z.string().trim().max(2000, '个人亮点最多 2000 个字符'),
+  projects: z.string().trim().max(2000, '代表项目最多 2000 个字符')
+})
+
+export const greetingDraftSchema = z.object({
+  content: z.string().trim().min(1, '草稿内容不能为空').max(600, '草稿最多 600 个字符')
+})
+
 export const watchlistSchema = z.object({
   jobId: z.string().min(1),
   note: z.string().max(300).optional().or(z.literal(''))

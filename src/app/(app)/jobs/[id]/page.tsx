@@ -4,9 +4,14 @@ import { ArrowLeft, Building2, CalendarClock, MapPin, Wallet } from 'lucide-reac
 import { Badge } from '@/components/ui/badge'
 import { SourceBadge } from '@/components/jobs/source-badge'
 import { MatchScore } from '@/components/match/match-score'
+import { GreetingDraftPanel } from '@/components/greeting/greeting-draft-panel'
 import { getCurrentUser } from '@/lib/auth'
 import { db } from '@/lib/db'
 import { publishStatusLabel } from '@/lib/freshness'
+import { serializeGreetingDraft } from '@/lib/greeting/draft'
+import { hasGreetingProfile } from '@/lib/greeting/generate'
+import { serializeGreetingProfile } from '@/lib/greeting/profile'
+import { parseStoredList } from '@/lib/job-fields'
 import { serializeJob } from '@/lib/jobs'
 import { salaryLabel } from '@/lib/normalize'
 
@@ -17,11 +22,21 @@ export default async function JobDetailPage({ params }: { params: { id: string }
     where: { id: params.id, userId: user.id },
     include: {
       matches: { orderBy: { createdAt: 'desc' }, take: 1 },
-      watchlist: { where: { userId: user.id }, take: 1 }
+      watchlist: { where: { userId: user.id }, take: 1 },
+      greetingDraft: true
     }
   })
   if (!job) notFound()
   const view = serializeJob(job)
+  const [profileRecord, preference] = await Promise.all([
+    db.greetingProfile.findUnique({ where: { userId: user.id } }),
+    db.preference.findUnique({ where: { userId: user.id }, select: { skills: true } })
+  ])
+  const profileReady = hasGreetingProfile(
+    serializeGreetingProfile(profileRecord),
+    parseStoredList(preference?.skills)
+  )
+  const initialDraft = job.greetingDraft ? serializeGreetingDraft(job.greetingDraft) : null
 
   return (
     <div className="space-y-6">
@@ -91,6 +106,8 @@ export default async function JobDetailPage({ params }: { params: { id: string }
           </a>
         )}
       </section>
+
+      <GreetingDraftPanel jobId={view.id} initialDraft={initialDraft} profileReady={profileReady} />
 
       <section className="panel p-8">
         <h2 className="section-title">匹配理由</h2>

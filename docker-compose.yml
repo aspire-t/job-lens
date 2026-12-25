@@ -14,6 +14,7 @@ services:
       JOB_RETENTION_DAYS: ${JOB_RETENTION_DAYS:-30}
       LLM_API_KEY: ${LLM_API_KEY:-}
       LLM_BASE_URL: ${LLM_BASE_URL:-}
+      LLM_MODEL: ${LLM_MODEL:-gpt-4o-mini}
       NOTIFY_WEBHOOK: ${NOTIFY_WEBHOOK:-}
       NEXT_PUBLIC_BASE_URL: ${WEB_PUBLIC_URL:-http://localhost:8789}
     volumes:
