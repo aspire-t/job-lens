@@ -356,12 +356,12 @@ async function main() {
       const detail = job as VbcliRawJob & Pick<BossBatchItem, 'skills' | 'benefits' | 'recruiterName' | 'recruiterTitle'>
       const item: BossBatchItem = {
         sourceUrl: job.sourceUrl,
-        title: job.title,
-        company: job.company,
-        city: job.city,
-        salary: job.salary,
-        experience: job.experience,
-        degree: job.degree,
+        title: job.title || '未注明职位',
+        company: job.company || '未注明公司',
+        city: job.city || '未注明',
+        salary: job.salary || '面议',
+        experience: job.experience || '未注明',
+        degree: job.degree || '未注明',
         description: job.description,
         ...freshness,
         ...(detail.skills !== undefined ? { skills: detail.skills } : {}),
