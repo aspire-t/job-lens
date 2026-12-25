@@ -167,6 +167,7 @@ export function summarizeBossRun(
 export type BossCardCandidate = {
   sourceUrl: string
   company?: string
+  title?: string
 }
 
 export type BossCardSelection<T extends BossCardCandidate> = {
@@ -175,9 +176,33 @@ export type BossCardSelection<T extends BossCardCandidate> = {
   skippedExisting: number
 }
 
+// 标题关键词白名单：逗号/全角逗号/顿号分隔，大小写不敏感子串匹配（英文关键词也兼容）
+export function parseTitleKeywords(raw?: string | null): string[] {
+  if (!raw) return []
+  const result: string[] = []
+  const seen = new Set<string>()
+  for (const part of raw.split(/[,，、]+/)) {
+    const value = part.trim().toLowerCase()
+    if (!value || seen.has(value)) continue
+    seen.add(value)
+    result.push(value)
+  }
+  return result
+}
+
+export function matchesTitleKeywords(
+  title: string,
+  keywords: readonly string[]
+): boolean {
+  if (keywords.length === 0) return true
+  const haystack = title.toLowerCase()
+  return keywords.some((keyword) => haystack.includes(keyword))
+}
+
 export function selectBossCards<T extends BossCardCandidate>(input: {
   jobs: readonly T[]
   companyFilters: readonly string[]
+  titleKeywords?: readonly string[]
   isProcessed: (sourceUrl: string) => boolean
   collectedKeys: readonly string[]
   remaining?: number
@@ -187,9 +212,14 @@ export function selectBossCards<T extends BossCardCandidate>(input: {
   let skippedExisting = 0
   const seen = new Set(input.collectedKeys)
   const remaining = input.remaining ?? Number.POSITIVE_INFINITY
+  const titleKeywords = input.titleKeywords ?? []
   for (const job of input.jobs) {
     if (selected.length >= remaining) break
     if (!matchesCompanyFilter(job.company ?? '', input.companyFilters)) {
+      filteredOut += 1
+      continue
+    }
+    if (!matchesTitleKeywords(job.title ?? '', titleKeywords)) {
       filteredOut += 1
       continue
     }
@@ -205,7 +235,7 @@ export function selectBossCards<T extends BossCardCandidate>(input: {
 
 export type BossCliFilters = Partial<Record<BossFilterKey, string>>
 
-export const MAX_BOSS_CRAWL_LIMIT = 30
+export const MAX_BOSS_CRAWL_LIMIT = 300
 
 export function resolveEffectiveBossLimit(limit: number, quota: number): number {
   const normalizedLimit = Number.isFinite(limit) ? Math.max(0, Math.round(limit)) : 0
@@ -228,6 +258,7 @@ export type BossCliArgs = {
   resume: boolean
   vbcli: string
   company?: string
+  titleKeywords: string[]
   filters: BossCliFilters
   check: boolean
   diffBase?: string
@@ -296,6 +327,7 @@ export function parseBossCliArgs(
     resume: params.get('resume') === 'true',
     vbcli: params.get('vbcli') ?? 'vbcli',
     company: params.get('company'),
+    titleKeywords: parseTitleKeywords(params.get('title-keywords')),
     filters,
     check,
     diffBase: params.get('diff-base') ?? undefined,

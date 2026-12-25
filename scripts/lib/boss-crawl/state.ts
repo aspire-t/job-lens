@@ -23,7 +23,7 @@ export type GlobalCrawlState = {
 }
 
 export const GLOBAL_STATE_FILE = 'boss-crawl-global.json'
-const MAX_DAILY_QUOTA = 30
+const MAX_DAILY_QUOTA = 300
 const LEGACY_STATE_FILE = /^boss-crawl-[0-9a-f]{12}\.json$/i
 
 function dateKey(now: Date = new Date()) {

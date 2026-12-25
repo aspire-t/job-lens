@@ -59,6 +59,7 @@ const HELP_TEXT = `用法：npm run crawl:boss:vbcli -- --keyword "前端工程�
   --keyword <关键词>          搜索关键词（必填）
   --city <城市|9位代码>       城市中文名或 BOSS 城市代码，默认 全国
   --company <公司名...>       本地公司过滤，支持逗号/全角逗号/顿号分隔部分匹配，不写入配额
+  --title-keywords <关键词...> 标题关键词白名单，逗号/顿号分隔，大小写不敏感子串匹配；不匹配则本地过滤，不写入配额
   --scale <标签|代码>         公司规模筛选（页面 URL query）
   --stage <标签|代码>         融资阶段筛选（页面 URL query）
   --salary <标签|代码>        薪资筛选（页面 URL query）
@@ -66,9 +67,9 @@ const HELP_TEXT = `用法：npm run crawl:boss:vbcli -- --keyword "前端工程�
   --degree <标签|代码>        学历筛选（页面 URL query）
   --industry <标签|代码>      行业筛选（页面 URL query）
   --pages <1-20>              滚动轮次，默认 8
-  --limit <1-30>              单次采集上限，默认 30（超过 30 会被拒绝）
+  --limit <1-300>             单次采集上限，默认 300（超过 300 会被拒绝）
   --throttle <1000-30000>     节流毫秒，默认 3000（带抖动且不低于 1s）
-  --daily-limit <1-30>        每日配额，默认 30（超过 30 会被拒绝）
+  --daily-limit <1-300>       每日配额，默认 300（超过 300 会被拒绝）
   --state-dir <目录>          断点目录，默认 ./.boss-crawl
   --resume true               断点续跑
   --diff-base <文件>          指定对比基准 JSON（默认自动取同条件最近历史快照）
@@ -141,12 +142,19 @@ async function callExec(bin: string, code: string, rebindUrl?: string): Promise<
       log('浏览器会话已释放，重新打开搜索页并继续')
       openSession(bin, rebindUrl)
       await waitJittered(2000)
-      const retry = vbcli(bin, ['exec', '--stdin'], code)
-      if (retry.ok) {
-        const raw = typeof retry.data === 'string' ? retry.data : JSON.stringify(retry.data)
-        return JSON.parse(raw) as Record<string, unknown>
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const retry = vbcli(bin, ['exec', '--stdin'], code)
+        if (retry.ok) {
+          const raw = typeof retry.data === 'string' ? retry.data : JSON.stringify(retry.data)
+          return JSON.parse(raw) as Record<string, unknown>
+        }
+        if (attempt === 0) {
+          log('扩展响应超时，等待后重试一次')
+          openSession(bin, rebindUrl)
+          await waitJittered(2000)
+        }
       }
-      throw new CliError('SESSION_EXPIRED', retry.error ?? '重新连接浏览器会话失败，请手动确认')
+      throw new CliError('SESSION_EXPIRED', '重新连接浏览器会话失败，请手动确认')
     }
     if (result.errorCode === 'workspace_not_bound') {
       throw new CliError('SESSION_EXPIRED', '浏览器会话已释放，请重新执行本命令')
@@ -344,6 +352,7 @@ async function main() {
     const selection = selectBossCards({
       jobs: pageJobs,
       companyFilters,
+      titleKeywords: args.titleKeywords,
       isProcessed: (key) => isProcessed(state, key),
       collectedKeys,
       remaining: Math.min(effectiveLimit - collected.length, remainingQuota(state, dailyLimit))

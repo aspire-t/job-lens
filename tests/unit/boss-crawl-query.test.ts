@@ -5,8 +5,10 @@ import {
   MAX_BOSS_CRAWL_LIMIT,
   buildBossSearchUrl,
   matchesCompanyFilter,
+  matchesTitleKeywords,
   parseBossCliArgs,
   parseCompanyFilter,
+  parseTitleKeywords,
   resolveBossFilter,
   resolveEffectiveBossLimit,
   selectBossCards,
@@ -219,37 +221,37 @@ describe('BOSS vbcli CLI 参数解析', () => {
     expect(args.company).toBeUndefined()
     expect(args.city).toBe('全国')
     expect(args.invite).toBe('INV')
-    expect(args.limit).toBe(30)
-    expect(args.dailyLimit).toBe(30)
+    expect(args.limit).toBe(300)
+    expect(args.dailyLimit).toBe(300)
     expect(resolveBossCityCode(args.city)).toBe('100010000')
   })
 
-  it('拒绝超过 30 的单次上限与每日配额', () => {
-    expect(MAX_BOSS_CRAWL_LIMIT).toBe(30)
+  it('拒绝超过 300 的单次上限与每日配额', () => {
+    expect(MAX_BOSS_CRAWL_LIMIT).toBe(300)
     expect(() => parseBossCliArgs([
       '--keyword', '前端',
-      '--limit', '31',
+      '--limit', '301',
       '--confirm', 'true'
-    ], {})).toThrow('LIMIT_EXCEEDED:limit:31')
+    ], {})).toThrow('LIMIT_EXCEEDED:limit:301')
     expect(() => parseBossCliArgs([
       '--keyword', '前端',
-      '--daily-limit', '60',
+      '--daily-limit', '600',
       '--confirm', 'true'
-    ], {})).toThrow('LIMIT_EXCEEDED:daily-limit:60')
+    ], {})).toThrow('LIMIT_EXCEEDED:daily-limit:600')
     const edge = parseBossCliArgs([
       '--keyword', '前端',
-      '--limit', '30',
-      '--daily-limit', '30',
+      '--limit', '300',
+      '--daily-limit', '300',
       '--confirm', 'true'
     ], {})
-    expect(edge.limit).toBe(30)
-    expect(edge.dailyLimit).toBe(30)
+    expect(edge.limit).toBe(300)
+    expect(edge.dailyLimit).toBe(300)
   })
 
-  it('有效采集上限永远不会超过 30', () => {
-    expect(resolveEffectiveBossLimit(200, 200)).toBe(30)
-    expect(resolveEffectiveBossLimit(60, 30)).toBe(30)
-    expect(resolveEffectiveBossLimit(30, 100)).toBe(30)
+  it('有效采集上限永远不会超过 300', () => {
+    expect(resolveEffectiveBossLimit(2000, 2000)).toBe(300)
+    expect(resolveEffectiveBossLimit(600, 300)).toBe(300)
+    expect(resolveEffectiveBossLimit(300, 1000)).toBe(300)
     expect(resolveEffectiveBossLimit(10, 5)).toBe(5)
   })
 
@@ -387,5 +389,49 @@ describe('BOSS 每轮卡片选择', () => {
     expect(result.selected.map((job) => job.sourceUrl)).toEqual(['u-1', 'u-2'])
     expect(result.filteredOut).toBe(0)
     expect(result.skippedExisting).toBe(0)
+  })
+})
+
+describe('标题关键词白名单', () => {
+  it('解析中英文逗号与顿号分隔并去重、转小写', () => {
+    expect(parseTitleKeywords('前端, FULLSTACK，后端、前端,仿真')).toEqual([
+      '前端', 'fullstack', '后端', '仿真'
+    ])
+    expect(parseTitleKeywords('')).toEqual([])
+    expect(parseTitleKeywords()).toEqual([])
+  })
+
+  it('白名单为空时全部匹配，否则大小写不敏感子串匹配', () => {
+    expect(matchesTitleKeywords('运维工程师', [])).toBe(true)
+    expect(matchesTitleKeywords('高级 React 前端开发', ['前端', '后端'])).toBe(true)
+    expect(matchesTitleKeywords('Full Stack Engineer', ['fullstack'])).toBe(false)
+    expect(matchesTitleKeywords('FullStack Engineer', ['fullstack'])).toBe(true)
+    expect(matchesTitleKeywords('仿真建模工程师', ['仿真'])).toBe(true)
+    expect(matchesTitleKeywords('财务会计', ['前端', '后端', '仿真'])).toBe(false)
+  })
+
+  it('selectBossCards 对标题不匹配的卡片计入 filtered_out 且不扣减配额', () => {
+    const jobs = [
+      { sourceUrl: 'u-1', company: 'A', title: '前端工程师' },
+      { sourceUrl: 'u-2', company: 'B', title: '后端开发' },
+      { sourceUrl: 'u-3', company: 'C', title: '行政专员' }
+    ]
+    const result = selectBossCards({
+      jobs,
+      companyFilters: [],
+      titleKeywords: ['前端', '后端'],
+      isProcessed: () => false,
+      collectedKeys: []
+    })
+    expect(result.selected.map((job) => job.sourceUrl)).toEqual(['u-1', 'u-2'])
+    expect(result.filteredOut).toBe(1)
+  })
+
+  it('CLI 解析 --title-keywords', () => {
+    const args = parseBossCliArgs([
+      '--keyword', '全栈', '--confirm', 'true',
+      '--title-keywords', '全栈,前端,后端,仿真'
+    ], {})
+    expect(args.titleKeywords).toEqual(['全栈', '前端', '后端', '仿真'])
   })
 })

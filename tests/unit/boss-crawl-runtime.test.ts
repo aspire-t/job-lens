@@ -428,7 +428,7 @@ describe('BOSS 采集运行时风险与冷却', () => {
     expect(stdout).not.toContain('INVALID_FILTER')
   })
 
-  it('vbcli CLI 拒绝超过 30 的 limit 与 daily-limit 且不写状态', () => {
+  it('vbcli CLI 拒绝超过 300 的 limit 与 daily-limit 且不写状态', () => {
     const dir = mkdtempSync(join(tmpdir(), 'joblens-vbcli-limit-'))
     try {
       const baseArgs = [
@@ -438,7 +438,7 @@ describe('BOSS 采集运行时风险与冷却', () => {
         '--state-dir', dir,
         '--vbcli', join(dir, 'missing-vbcli')
       ]
-      for (const [flag, value] of [['--limit', '31'], ['--daily-limit', '31']] as const) {
+      for (const [flag, value] of [['--limit', '301'], ['--daily-limit', '301']] as const) {
         const cli = resolve(process.cwd(), 'scripts/boss-vbcli-crawl.ts')
         const tsx = resolve(process.cwd(), 'node_modules/.bin/tsx')
         let stdout = ''
@@ -460,7 +460,7 @@ describe('BOSS 采集运行时风险与冷却', () => {
         }
         expect(envelope.ok).toBe(false)
         expect(envelope.error?.code).toBe('LIMIT_EXCEEDED')
-        expect(envelope.error?.message).toContain('30')
+        expect(envelope.error?.message).toContain('300')
         expect(readdirSync(dir)).toEqual([])
       }
     } finally {
